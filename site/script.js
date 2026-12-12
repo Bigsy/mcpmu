@@ -31,7 +31,7 @@ async function copy(button) {
     source = button.parentElement.querySelector('code');
   }
   const isIcon = button.classList.contains('icon-btn');
-  const label = button.textContent;
+  const label = button.dataset.label ??= button.textContent;
   try {
     await navigator.clipboard.writeText(text);
     if (!isIcon) button.textContent = 'Copied!';
@@ -248,15 +248,27 @@ function gateway(root) {
     }
   }
 
+  const demo = root.closest('.comparison');
+  const buttons = demo.querySelectorAll('[data-setup]');
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      const direct = button.dataset.setup === 'direct';
+      root.classList.toggle('direct', direct);
+      demo.querySelector('.compare-result .direct').hidden = !direct;
+      demo.querySelector('.compare-result .shared').hidden = direct;
+      for (const b of buttons) b.setAttribute('aria-pressed', b === button);
+      update();
+    });
+  }
+
   layout();
   new ResizeObserver(layout).observe(root);
   document.fonts?.ready.then(layout);
-  if (reduceMotion) return;
 
   let inView = false;
   let started = false;
   const update = () => {
-    running = inView && !document.hidden;
+    running = !reduceMotion && inView && !document.hidden && !root.classList.contains('direct');
     if (!running) return;
     parked.splice(0).forEach(resume => resume());
     if (!started) {

@@ -1,29 +1,110 @@
 <p align="center">
-  <img src="docs/mcp-icon.png" alt="mcpmu" width="120">
+  <img src="docs/mcp-icon.png" alt="mcpmu" width="96">
 </p>
 
 <h1 align="center">mcpmu (μ)</h1>
+<p align="center"><strong>Share MCP servers across Claude Code, Codex, Cursor and other agents.</strong></p>
+<p align="center">
+  <a href="https://mcpmu.bigsy.uk/">Interactive demo</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#see-which-tools-get-used">Usage metrics</a> ·
+  <a href="docs/CLI.md">CLI reference</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
-<p align="center"><strong>One secure, context-efficient MCP gateway for all your agents.</strong></p>
+If three agents each launch the same three local MCP servers, you end up with
+nine server instances. With mcpmu they can share three. Change a server’s
+command, credentials or tool permissions in one place.
 
-mcpmu lets you configure MCP servers once and expose them through a single
-stdio or Streamable HTTP endpoint. Claude Code, Codex, Cursor, Windsurf, and
-other MCP clients can share the same servers without duplicating configuration. Lets you compress large tool lists behind discovery calls to prevent excess context usage in your agent harness.
+mcpmu is a local MCP gateway packaged as a single Go binary. Each client connects
+to it over stdio or Streamable HTTP. You can keep browser sessions private,
+give each project a different [set of tools](#give-each-agent-the-right-tools)
+and [load schemas on demand](#reduce-tool-schema-context-costs).
 
-- **Control tools at the gateway** — Allowlist tools by namespace and globally
-  block dangerous operations, regardless of which agent connects.
-- **Reduce tool-schema context costs** — Replace a large `tools/list` response
-  with three discovery and invocation tools, configurable per namespace.
-- **Create focused namespaces** — Give work, personal, and project agents only
-  the servers and tools they need.
-- **Connect any upstream** — Manage local stdio processes and remote Streamable
-  HTTP/SSE servers.
-- **Serve any client** — Use local stdio shims or one persistent Streamable HTTP
-  endpoint with a URL for each namespace.
-- **Manage everything visually** — Use the terminal UI or browser UI to add,
-  test, monitor, and configure servers.
-- **Keep MCP metadata intact** — Tool annotations, output schemas, icons, and
-  structured results survive the proxy hop.
+## Installation
+
+### Homebrew (macOS/Linux)
+
+```bash
+brew install Bigsy/tap/mcpmu
+```
+
+### From source (Go 1.26+)
+
+```bash
+go install github.com/Bigsy/mcpmu/cmd/mcpmu@latest
+```
+
+You can also download a binary from [GitHub Releases](https://github.com/Bigsy/mcpmu/releases).
+
+## Quick start
+
+**1. Add one server.** This example uses [Context7](https://github.com/upstash/context7)
+and requires Node.js with `npx`. It assumes a new configuration. For an existing
+setup, see [migration tips](#moving-an-existing-setup).
+
+```bash
+mcpmu add context7 -- npx -y @upstash/context7-mcp
+```
+
+**2. Connect your agents.** Run the line for each client you use. You only need
+to register mcpmu once per client configuration.
+
+```bash
+claude mcp add mcpmu -- mcpmu serve --stdio
+codex mcp add mcpmu -- mcpmu serve --stdio
+```
+
+<details>
+<summary>Cursor, Claude Desktop and other clients that use <code>mcpServers</code></summary>
+
+Merge the `mcpmu` entry into the client’s existing `mcpServers` object.
+
+```json
+{
+  "mcpServers": {
+    "mcpmu": {
+      "command": "mcpmu",
+      "args": ["serve", "--stdio"]
+    }
+  }
+}
+```
+
+</details>
+
+**3. Check sharing.** Open two connected clients and ask each to use Context7
+to look up the same library. While both are connected, run `mcpmu status`. On macOS or
+Linux with the default shared daemon, look for two sessions and one running
+`context7` instance. Each client still runs its own lightweight mcpmu process.
+
+On Windows, use a [shared HTTP endpoint](#choose-a-client-transport) for process sharing.
+
+### Moving an existing setup
+
+Add one existing server to mcpmu. Register mcpmu in each client, verify a call
+through the gateway, then disable the original direct entry to stop launching
+a second copy. For help importing existing settings, run `mcpmu skill install`
+and ask your agent to use the bundled skill.
+
+The shared daemon inherits the first client’s environment. If an editor and
+your shell see different paths, use absolute paths and configure server
+environment variables explicitly. See [shared daemon mode](docs/CLI.md#shared-daemon-mode).
+
+## Manage servers and permissions
+
+Run `mcpmu` for the terminal UI or `mcpmu web` for the browser UI. Both let you
+browse the official registry, test a server and edit tool permissions.
+
+<table>
+  <tr>
+    <td width="50%"><img alt="Web UI showing configured servers" src="site/assets/web-servers.png"></td>
+    <td width="50%"><img alt="Terminal UI showing namespace permissions" src="site/assets/terminal-permissions.png"></td>
+  </tr>
+</table>
+
+<details>
+<summary>More screenshots</summary>
 
 ### Terminal UI
 
@@ -31,10 +112,7 @@ other MCP clients can share the same servers without duplicating configuration. 
   <tr>
     <td><img width="467" height="360" alt="Terminal UI server list" src="https://github.com/user-attachments/assets/481cebb2-c3de-4c4b-8b01-81f43ab06c54" /></td>
     <td><img width="467" height="359" alt="Terminal UI server detail" src="https://github.com/user-attachments/assets/127f1ccd-4882-4676-876a-4f7cb067769e" /></td>
-  </tr>
-  <tr>
     <td><img width="467" height="359" alt="Terminal UI namespace view" src="https://github.com/user-attachments/assets/9378dff4-14b1-49a1-bfe6-4c5a00d73bfc" /></td>
-    <td><img width="466" height="358" alt="Terminal UI permissions editor" src="https://github.com/user-attachments/assets/763e8be4-e84c-45c9-9795-792769be7504" /></td>
   </tr>
 </table>
 
@@ -42,75 +120,50 @@ other MCP clients can share the same servers without duplicating configuration. 
 
 <table>
   <tr>
-    <td><img width="467" height="313" alt="Web UI servers" src="https://github.com/user-attachments/assets/6a9d7ea3-29db-4ab9-b14f-21524e05ded1" /></td>
     <td><img width="467" height="313" alt="Web UI server detail" src="https://github.com/user-attachments/assets/7ec8f3b1-7bab-4433-a21d-9b720baaf737" /></td>
-  </tr>
-  <tr>
     <td><img width="467" height="313" alt="Web UI namespaces" src="https://github.com/user-attachments/assets/a3b1a8eb-be48-47cc-8fe8-eaa37a22e9d8" /></td>
     <td><img width="467" height="313" alt="Web UI registry" src="https://github.com/user-attachments/assets/e62457c7-70a1-4674-9640-1e6c0136f53d" /></td>
   </tr>
 </table>
 
-[Website](https://mcpmu.bigsy.uk) · Free and open source under the MIT license.
+</details>
 
-## Installation
+## See which tools get used
 
-### Homebrew (macOS/Linux)
+Run `mcpmu web` and open [Metrics](http://127.0.0.1:8080/metrics). Select a
+namespace and time window to see call counts, latency, errors and tools with
+zero calls. The unused list compares recorded calls with the last discovered
+tools allowed in that namespace. A server needs to run once for discovery.
 
-```bash
-brew tap Bigsy/tap
-brew install mcpmu
-```
+Try a week of normal work, then move rarely used servers into a separate
+namespace. If you need only a few tools from a large server, allowlist those
+tools in your everyday profile.
 
-### From source
+**What stays on disk.** Metrics are on by default and flush to `metrics.json`
+beside the config about every 30 seconds. Successful calls never store inputs
+or responses. Click an error count to inspect failed responses, including
+diagnostic text that may contain sensitive data. Error history lasts 60 days,
+independent of counter retention. Disable collection with `"metrics": {"enabled": false}`
+in the config.
 
-```bash
-go install github.com/Bigsy/mcpmu/cmd/mcpmu@latest
-```
-
-## Quick start
-
-Add an MCP server:
-
-```bash
-# Local stdio server
-mcpmu add context7 -- npx -y @upstash/context7-mcp
-
-# Remote HTTP server with OAuth
-mcpmu add atlassian https://mcp.atlassian.com/mcp --scopes read,write
-```
-
-Then register mcpmu with a local agent:
-
-```bash
-claude mcp add mcpmu -- mcpmu serve --stdio
-# or
-codex mcp add mcpmu -- mcpmu serve --stdio
-```
-
-The equivalent MCP configuration is:
-
-```json
-{
-  "mcpmu": {
-    "command": "mcpmu",
-    "args": ["serve", "--stdio"]
-  }
-}
-```
-
-Run `mcpmu` for the terminal UI or `mcpmu web` for the browser UI.
-
-Alternatively, let your coding agent perform the setup. Install the bundled
-agent skill, then ask it to import your existing MCP configuration:
-
-```bash
-mcpmu skill install
-```
+Failed inputs are off by default. Enable **Record inputs for failed tool calls**
+or set `recordErrorInputs: true` per server to retain them for the same 60 days.
+Common secret fields are redacted recursively. Free text and other fields remain
+unchanged. Expired responses are hidden on read and pruned while serving.
+Older counts may have no response history.
 
 ## Give each agent the right tools
 
-Namespaces create separate tool profiles from the same server configuration:
+A namespace is a named set of servers and tool rules. This example uses
+Context7 from the quick start and adds a remote server with OAuth.
+
+```bash
+mcpmu add atlassian https://mcp.atlassian.com/mcp --scopes read,write
+mcpmu mcp login atlassian
+```
+
+Use `--namespace work` to select this profile. If the client already has the
+`mcpmu` entry from the quick start, replace it or disable it first.
 
 ```bash
 mcpmu namespace add work --description "Work tools"
@@ -120,9 +173,9 @@ mcpmu namespace assign work context7
 claude mcp add work -- mcpmu serve --stdio --namespace work
 ```
 
-Permissions are enforced inside mcpmu, not delegated to the connecting client.
-You can deny dangerous tools everywhere, create an allowlist for a namespace,
-or choose defaults for one particularly broad server:
+mcpmu checks permissions before it forwards a call. Use the tool names
+reported by your server. The global deny example assumes you also have a
+server named `filesystem` with a `delete_file` tool.
 
 ```bash
 # This cannot be overridden by a namespace
@@ -130,11 +183,11 @@ mcpmu server deny-tool filesystem delete_file
 
 # Expose only selected tools in this namespace
 mcpmu namespace set-deny-default work true
-mcpmu permission set work context7 resolve allow
+mcpmu permission set work context7 resolve-library-id allow
 ```
 
-The precedence is: **server global deny > explicit tool rule > server default >
-namespace default > allow**. See [Tool permissions](docs/permissions.md) for
+The first matching rule wins, in order of **global deny → tool rule →
+server default → namespace default → allow**. See [Tool permissions](docs/permissions.md) for
 recipes, the full resolution model, and the interaction with compression.
 
 Permission edits submitted together in the TUI save as one batch. If a referenced
@@ -143,10 +196,10 @@ reports the error without saving any of the batch.
 
 ## Reduce tool-schema context costs
 
-Large MCP setups can send thousands of tokens of tool schemas when a session
-starts. Compression replaces that surface with `list_tools`,
+If your client loads every tool schema up front, try compression on a large
+namespace. It replaces the full listing with `list_tools`,
 `get_tool_schema`, and `invoke_tool`, allowing an agent to fetch full schemas
-only when it needs them:
+only when it needs them.
 
 ```bash
 # Recommended starting point for a large namespace
@@ -156,6 +209,10 @@ mcpmu namespace set-compression work medium
 Compression is opt-in and works with stdio and HTTP. Denied tools stay out of
 the compact listing, and calls through `invoke_tool` still use the real target
 tool for mcpmu permissions and metrics.
+
+Clients that already load tools on demand may see little benefit. Fetching
+schemas can add calls, and client-side rules see only the wrappers. Set rules
+for individual tools in mcpmu.
 
 See [Tool-surface compression](docs/compression.md) for level selection,
 flag overrides, client-side permission caveats, and operational details.
@@ -222,27 +279,11 @@ Global settings such as metrics and OAuth still use a full reload.
 
 ## More features
 
-- Search and install servers from the official MCP registry.
 - Authenticate remote servers with OAuth 2.1, PKCE, dynamic client
   registration, bearer tokens, or custom headers.
 - Hot-reload configuration without restarting serve mode.
 - Start servers lazily or pre-start them with `--eager`.
 - Pass through upstream resources and prompts.
-- Track per-tool call counts, error rates, latency, and unused tools. Click a
-  tool’s error count to inspect failed responses, including structured MCP
-  errors and transport diagnostics, filtered by namespace and time window.
-  Error responses are stored locally in `metrics.json` for 60 days, independently
-  of counter retention, and flushed every ~30 seconds while metrics are enabled.
-  Successful calls do not store inputs or responses. To retain inputs for failed
-  calls, enable **Record inputs for failed tool calls** in the server edit form
-  (or set `recordErrorInputs: true` on that server in the config). This defaults
-  to off per server. Inputs share the error history’s 60-day retention and redact
-  common secret fields recursively; free text and other data remain unchanged.
-  Error responses retain whatever diagnostic content the upstream returned. Older counts have
-  no response history. Expired responses are hidden on read and pruned while
-  serve mode is running.
-- Share upstream processes across concurrent stdio clients while allowing
-  private instances per server.
 - Negotiate MCP protocol revisions through 2025-11-25 and relay cancellation
   and progress in both directions. Upstream pings are answered, and the
   `instructions` of running upstreams are surfaced in the initialize result.
