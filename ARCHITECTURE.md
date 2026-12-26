@@ -954,11 +954,28 @@ mcpmu embeds a `SKILL.md` file in the binary (`cmd/mcpmu/skill_data/SKILL.md` vi
 
 **Data flow**: Browser requests go through middleware to handlers, which read/write config (same `internal/config` package as TUI), interact with the supervisor for start/stop, and subscribe to the event bus for live status and logs.
 
-**Scope decision (2026-08-26, D1)**: `internal/web/` is kept, read-mostly. Pages, metrics, SSE and the unused-tools panel stay; config mutation happens only through `config.Mutate`; no new forms or write endpoints are added until the control-plane direction below is settled. Hardening work on the existing surface (data races, template bugs, secret redaction in exports) is in scope; new features are not.
+**Manager and daemon scope**. The TUI and the web Servers page use their own
+supervisor for test starts, stops and logs. The read-only Sessions page
+(`/sessions`) uses `daemon.Inspect` with a two-second deadline. Its htmx
+fragment (`/fragments/sessions`) refreshes every three seconds while visible
+unless paused. Both routes use the existing web authentication and origin
+checks. When only a pidfile is available, the dashboard reports the PID and
+explains why session details are unavailable. It never starts a daemon.
+Moving start, stop and restart controls to the daemon would require a wider
+control protocol and a fallback for installations without a daemon.
 
-**Direction (F4): TUI and web as daemon clients.** Today `cmd/mcpmu/manager_startup.go` (`startManager`, shared by `mcpmu tui` and `mcpmu web`) builds a private `Supervisor`, so in daemon mode the managers show and control a *different* set of upstream processes than the one agents are using — the root cause of "status is wrong" reports and of a manager spawning a duplicate upstream. The intended end state is that both managers are thin clients of the daemon's control socket and own no supervision of their own; every change to `web/` or `tui/` from here on should move toward that and not deepen their private supervision. Control-protocol additions this needs (not yet built): a `status` request returning per-server runtime state, PID, session count and last error; a `subscribe` stream forwarding `events.Bus` events (status, log lines, tool discovery) over the socket; `start`/`stop`/`restart` requests resolved the same way manager tools are (shared vs private instance); a `reload` request so a manager that has just written config can ask the daemon to pick it up immediately; and a `tools` request serving the verified catalog so the managers stop reading `toolcache.json` directly. When no daemon is running the managers fall back to today's embedded `Supervisor`.
+**Config mutations**: ordinary edits go through `config.Mutate` / `config.MutateWithCache` (`internal/config/mutate.go`): take the cross-process lock (`config.json.lock`), reload from disk, apply the caller's function, validate, save atomically, and return the saved config for the caller to adopt. CLI, TUI and web all use it — a load→edit→save anywhere else would lose a concurrent writer's update. `RenameServer`, `DeleteServer` and `UpdateServer` (when command/args/URL change) record ToolCache side effects on the `Config`, which `Mutate` applies after the save, so a rename keeps the server's cached tools and a removal drops them regardless of which surface did it. The web `mutateConfig` method is a thin adapter that also serialises on `cfgMu` and swaps `s.cfg`. The form-to-`ServerConfig` merge rules (what an edit preserves — `OAuth.ClientSecret`, omitted `Shared`, `DeniedTools` — and what switching transport clears) live once in `config.BuildServerConfig`, shared by the TUI and web forms.
 
-**Config mutations**: every write goes through `config.Mutate` / `config.MutateWithCache` (`internal/config/mutate.go`): take the cross-process lock (`config.json.lock`), reload from disk, apply the caller's function, validate, save atomically, and return the saved config for the caller to adopt. CLI, TUI and web all use it — a load→edit→save anywhere else would lose a concurrent writer's update. `RenameServer`, `DeleteServer` and `UpdateServer` (when command/args/URL change) record ToolCache side effects on the `Config`, which `Mutate` applies after the save, so a rename keeps the server's cached tools and a removal drops them regardless of which surface did it. The web `mutateConfig` method is a thin adapter that also serialises on `cfgMu` and swaps `s.cfg`. The form-to-`ServerConfig` merge rules (what an edit preserves — `OAuth.ClientSecret`, omitted `Shared`, `DeniedTools` — and what switching transport clears) live once in `config.BuildServerConfig`, shared by the TUI and web forms.
+**Config history**. The mutation lock also covers creation of an atomic
+snapshot of the previous valid bytes in `<resolved-config>.backups/`.
+Snapshots use UTC timestamp IDs and a five-version retention limit.
+Backup creation failure aborts the write. After a successful save, pruning
+is best-effort. Restore reads a regular file from that config's own history,
+validates it and writes its exact bytes atomically under the same lock.
+A valid current config is backed up first. `Config.Replace` determines which
+tool-cache entries to invalidate. Missing or invalid active files can be
+recovered without rotating invalid contents into history. Only discovery
+updates the cache timestamp. Renames preserve it while recalculating tokens.
 
 **Web config ownership**: `cfgMu` protects publication of `Server.cfg` by `mutateConfig` and the file watcher. Published configs, including their maps, slices and optional values, are immutable. Each read operation captures one `configSnapshot()` and passes it explicitly to response helpers, including metrics builders. The lock is released before rendering, HTTP/SSE writes, process operations or OAuth calls. Mutations validate and edit the freshly loaded callback config; request snapshots are never written back.
 

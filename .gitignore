@@ -32,6 +32,7 @@ AGENTS.md
 # Environment and credentials
 .env*
 .credentials.json
+*.backups/
 
 # Logs
 *.log

@@ -1,0 +1,15 @@
+{{define "title"}}Sessions — mcpmu{{end}}
+{{define "content"}}
+<div class="page-header sessions-heading">
+  <div>
+    <h1>Agent sessions</h1>
+    <p class="subtitle">Shared stdio daemon for this config. Isolated, HTTP and manager connections are excluded.</p>
+  </div>
+  <label class="sessions-refresh"><input type="checkbox" checked id="sessions-live"> Refresh every 3s</label>
+</div>
+<section id="session-snapshot" hx-get="/fragments/sessions" hx-trigger="every 3s"
+         hx-on::before-request="if (document.hidden || !document.getElementById('sessions-live').checked) event.preventDefault()"
+         hx-swap="innerHTML">
+  {{template "session_snapshot" .Snapshot}}
+</section>
+{{end}}

@@ -252,6 +252,12 @@ Set `"enabled": false` on the server in the config (or press `E` in the TUI,
 or use the web edit form). Disabled servers are never started and their
 tools are hidden from serve mode. There is no CLI command for this.
 
+## Configuration history
+
+`mcpmu backup list --json` lists the five most recent previous configs for
+the chosen `--config` path. Use `mcpmu backup restore <id|latest>` to replace
+the whole config after confirmation. History contains any inline secrets.
+
 ## Namespaces
 
 Namespaces group servers into profiles — e.g. work, personal, minimal. The `namespace` subcommand can also be shortened to `ns`.
@@ -572,6 +578,9 @@ mcpmu completion fish > ~/.config/fish/completions/mcpmu.fish
 
 
 ## Diagnostics
+
+The web Sessions page shows live shared-daemon clients and upstream
+ownership. The Servers page shows local management activity.
 
 ```bash
 mcpmu status [--json]   # daemon clients, upstreams, discovery and reload health

@@ -56,7 +56,7 @@ func TestNamespacePreview(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !p.Partial || !slices.Equal(p.Available, []string{"a.read"}) || len(p.Denied) != 2 || strings.Contains(out, "hidden schema") ||
-			len(p.Servers) != 3 || p.Servers[1].State != "disabled" || p.Servers[2].State != "uncached" || p.FullTokens <= 0 || p.ExposedTokens <= 0 {
+			len(p.Servers) != 3 || p.Servers[0].DiscoveredAt == nil || p.Servers[1].State != "disabled" || p.Servers[2].State != "uncached" || p.FullTokens <= 0 || p.ExposedTokens <= 0 {
 			t.Fatalf("unexpected preview %s", out)
 		}
 		if off {

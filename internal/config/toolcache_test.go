@@ -90,6 +90,7 @@ func TestToolCache_Rename(t *testing.T) {
 	tc := newTestCache(t)
 	_ = tc.Update("oldname", sampleTools())
 
+	before, _ := tc.Entry("oldname")
 	oldTools, _ := tc.Get("oldname")
 	oldTokens := oldTools[0].TokenCount
 
@@ -103,6 +104,9 @@ func TestToolCache_Rename(t *testing.T) {
 		t.Error("expected old key to be gone after rename")
 	}
 
+	if after, ok := tc.Entry("newname"); !ok || !after.UpdatedAt.Equal(before.UpdatedAt) || after.UpdatedAt.IsZero() {
+		t.Fatal("rename changed the last discovery time")
+	}
 	// New key should exist with recomputed tokens
 	newTools, ok := tc.Get("newname")
 	if !ok {

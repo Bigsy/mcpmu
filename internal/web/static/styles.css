@@ -1068,13 +1068,15 @@ textarea { min-height: 80px; resize: vertical; }
   .servers-table th:nth-child(7), .servers-table td:nth-child(7) { display: none; }
 }
 
-@media (max-width: 700px) {
-  .main { padding: 16px; }
+@media (max-width: 940px) {
   .topbar { height: auto; min-height: 52px; flex-wrap: wrap; padding: 12px 16px; }
   .topbar nav { order: 3; flex-basis: 100%; }
   .topbar-nav { flex-wrap: wrap; }
   .topbar-right { margin-left: auto; }
   .config-path { display: none; }
+}
+@media (max-width: 700px) {
+  .main { padding: 16px; }
   .servers-table th, .servers-table td { padding: 10px 8px; }
   .servers-table .server-dot { width: 24px; }
   .servers-table .server-status { width: 105px; }
@@ -1082,3 +1084,23 @@ textarea { min-height: 80px; resize: vertical; }
   .servers-table th:nth-child(4), .servers-table td:nth-child(4),
   .servers-table th:nth-child(5), .servers-table td:nth-child(5) { display: none; }
 }
+
+/* Agent sessions */
+.sessions-heading, .session-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.sessions-refresh {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sessions-refresh input { width: auto; accent-color: var(--primary); }
+.session-summary { margin-bottom: 16px; }
+.session-summary > :last-child { margin-left: auto; }
+.session-warning { border-color: var(--warning); margin-bottom: 16px; }
+#session-snapshot .td-name { overflow-wrap: anywhere; white-space: normal; }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,12 @@ import (
 
 // TestHelperProcess implements the test subprocess for fake servers.
 func TestHelperProcess(t *testing.T) {
+	if path := os.Getenv("MCPMU_TEST_INIT_GATE"); path != "" && os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
+		if err := os.WriteFile(path+".ready", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, 20*time.Second, func() bool { _, err := os.Stat(path); return err == nil }, "init gate never released")
+	}
 	mcptest.RunHelperProcess(t)
 }
 
@@ -1307,20 +1314,22 @@ func TestServer_ProgressiveDiscovery(t *testing.T) {
 	t.Log("Progressive discovery test passed!")
 }
 
-// TestServer_ConcurrentServerInit verifies that multiple servers initialize
-// concurrently rather than sequentially. This catches mutex serialization bugs
-// in Supervisor.Start() where a global lock during initialization would cause
-// slow-starting servers to block fast ones.
-//
-// Setup:
-//   - 1 fast server (no init delay)
-//   - 2 slow servers (each with init delay exceeding the grace period)
-//   - Grace period shorter than a single slow server's init time
-//
-// If starts are serialized, the fast server would be blocked behind the slow
-// ones and no tools would be returned within the grace period.
-// If starts are concurrent, the fast server finishes independently and its
-// tools appear in the first tools/list response.
+// Hold real subprocesses before their initialize replies. The time limits
+// here only bound deadlocks. Scheduling speed cannot decide who finishes first.
+func gateStartup(t *testing.T, cfg *config.Config, name string) func() {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "release")
+	cfg.Servers[name].Env["MCPMU_TEST_INIT_GATE"] = path
+	return func() {
+		t.Helper()
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Start both slow servers and observe their handshakes blocked before
+// requesting the fast one. A shared startup lock would now deadlock.
 func TestServer_ConcurrentServerInit(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -1348,8 +1357,7 @@ func TestServer_ConcurrentServerInit(t *testing.T) {
 				Args:    []string{"-test.run=TestHelperProcess", "--"},
 				Env: map[string]string{
 					"GO_WANT_HELPER_PROCESS": "1",
-					// 800ms init delay — exceeds the 200ms grace period on its own
-					"FAKE_MCP_CFG": `{"tools":[{"name":"slow_tool_1","description":"Slow tool 1"}],"delays":{"initialize":800000000}}`,
+					"FAKE_MCP_CFG":           `{"tools":[{"name":"slow_tool_1","description":"Slow tool 1"}]}`,
 				},
 			},
 			"slow-srv-2": {
@@ -1359,152 +1367,44 @@ func TestServer_ConcurrentServerInit(t *testing.T) {
 				Args:    []string{"-test.run=TestHelperProcess", "--"},
 				Env: map[string]string{
 					"GO_WANT_HELPER_PROCESS": "1",
-					// 800ms init delay
-					"FAKE_MCP_CFG": `{"tools":[{"name":"slow_tool_2","description":"Slow tool 2"}],"delays":{"initialize":800000000}}`,
+					"FAKE_MCP_CFG":           `{"tools":[{"name":"slow_tool_2","description":"Slow tool 2"}]}`,
 				},
 			},
 		},
 		Namespaces: map[string]config.NamespaceConfig{},
 	}
 
-	stdinReader, stdinWriter, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("stdin pipe: %v", err)
+	slow := []string{"slow-srv-1", "slow-srv-2"}
+	for _, name := range slow {
+		gateStartup(t, cfg, name)
 	}
-	defer func() { _ = stdinReader.Close() }()
-	defer func() { _ = stdinWriter.Close() }()
-
-	stdoutReader, stdoutWriter, err := os.Pipe()
+	srv, err := New(Options{Config: cfg, PIDTrackerDir: t.TempDir(), Stdin: strings.NewReader(""), Stdout: io.Discard})
 	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
+		t.Fatal(err)
 	}
-	defer func() { _ = stdoutReader.Close() }()
-	defer func() { _ = stdoutWriter.Close() }()
-
-	srv, err := New(Options{
-		Config:        cfg,
-		PIDTrackerDir: t.TempDir(),
-		Stdin:         stdinReader,
-		Stdout:        stdoutWriter,
-		ServerName:    "mcpmu-test",
-		ServerVersion: "1.0.0",
-		LogLevel:      "error",
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	// Grace period shorter than a single slow server's init.
-	// If starts are serialized (fast behind slow), fast would be blocked
-	// and this test would fail.
-	srv.listToolsGracePeriod = 200 * time.Millisecond
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer srv.shutdown()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-
-	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
-
-	send := func(msg string) {
-		t.Helper()
-		if _, err := stdinWriter.WriteString(msg + "\n"); err != nil {
-			t.Fatalf("Write: %v", err)
+	for _, name := range slow {
+		if _, err := srv.supervisor.Start(ctx, name, cfg.Servers[name]); err != nil {
+			t.Fatal(err)
 		}
+		gate := cfg.Servers[name].Env["MCPMU_TEST_INIT_GATE"]
+		waitFor(t, 5*time.Second, func() bool { _, err := os.Stat(gate + ".ready"); return err == nil }, name+" did not start")
 	}
-
-	// Initialize
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"test","version":"1.0"}}}`)
-	time.Sleep(100 * time.Millisecond)
-
-	type concLineResult struct {
-		data string
-		err  error
-	}
-	outLines := make(chan concLineResult, 10)
-	outReader := bufio.NewReader(stdoutReader)
-	go func() {
-		for {
-			line, err := outReader.ReadString('\n')
-			if line != "" {
-				outLines <- concLineResult{data: strings.TrimSpace(line)}
-			}
-			if err != nil {
-				outLines <- concLineResult{err: err}
-				return
-			}
-		}
-	}()
-
-	readLine := func(timeout time.Duration) (string, error) {
-		select {
-		case r := <-outLines:
-			return r.data, r.err
-		case <-time.After(timeout):
-			return "", context.DeadlineExceeded
-		}
-	}
-
-	// Read init response
-	initLine, err := readLine(2 * time.Second)
-	if err != nil {
-		t.Fatalf("Init read: %v", err)
-	}
-	var initResp struct {
-		Error *RPCError `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(initLine), &initResp); err != nil {
-		t.Fatalf("Parse init: %v\nLine: %s", err, initLine)
-	}
-	if initResp.Error != nil {
-		t.Fatalf("Init error: %v", initResp.Error)
-	}
-
-	// Send tools/list
-	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-
-	toolsLine, err := readLine(5 * time.Second)
-	if err != nil {
-		t.Fatalf("tools/list read: %v", err)
-	}
-
-	var toolsResp struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-		Error *RPCError `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(toolsLine), &toolsResp); err != nil {
-		t.Fatalf("Parse tools/list: %v\nLine: %s", err, toolsLine)
-	}
-	if toolsResp.Error != nil {
-		t.Fatalf("tools/list error: %v", toolsResp.Error)
-	}
-
-	toolNames := make(map[string]bool)
-	for _, tool := range toolsResp.Result.Tools {
-		toolNames[tool.Name] = true
-	}
-	t.Logf("First tools/list returned: %v", toolNames)
-
-	// Key assertion: the fast server's tools MUST be present.
-	// With serialized starts, the slow servers would block the fast one
-	// and no tools would be returned within the 200ms grace period.
-	if !toolNames["fast-srv.fast_tool"] {
-		t.Fatal("fast-srv.fast_tool missing from first tools/list — " +
-			"concurrent server initialization may be broken (slow servers blocking fast ones)")
-	}
-
-	// Cleanup
-	_ = stdinWriter.Close()
+	// Cancel discovery only after the fast server has published its tools.
+	partial := make(chan []AggregatedTool, 1)
+	go func() { partial <- srv.listTools(ctx, append(slow, "fast-srv")) }()
+	waitFor(t, 5*time.Second, func() bool { _, ok := srv.currentAggregator().GetTool("fast-srv.fast_tool"); return ok }, "slow servers blocked fast discovery")
+	cancel()
 	select {
-	case <-done:
+	case tools := <-partial:
+		if len(tools) != 1 || tools[0].Name != "fast-srv.fast_tool" {
+			t.Fatalf("partial list: %v", tools)
+		}
 	case <-time.After(5 * time.Second):
-		cancel()
-		t.Fatal("Server did not stop")
+		t.Fatal("list did not return partial results")
 	}
-
-	t.Log("Concurrent server init test passed!")
 }
 
 // TestServer_SlowInitNotification is a realistic end-to-end test that verifies
@@ -1547,9 +1447,7 @@ func TestServer_SlowInitNotification(t *testing.T) {
 				Args:    []string{"-test.run=TestHelperProcess", "--"},
 				Env: map[string]string{
 					"GO_WANT_HELPER_PROCESS": "1",
-					// 400ms init delay — exceeds the 100ms grace period but finishes
-					// well within the 30s background timeout.
-					"FAKE_MCP_CFG": `{"tools":[{"name":"slow_init_tool","description":"Slow init tool"}],"delays":{"initialize":400000000}}`,
+					"FAKE_MCP_CFG":           `{"tools":[{"name":"slow_init_tool","description":"Slow init tool"}]}`,
 				},
 			},
 			"broken-srv": {
@@ -1567,6 +1465,7 @@ func TestServer_SlowInitNotification(t *testing.T) {
 		Namespaces: map[string]config.NamespaceConfig{},
 	}
 
+	releaseSlow := gateStartup(t, cfg, "slow-init-srv")
 	stdinReader, stdinWriter, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("stdin pipe: %v", err)
@@ -1593,8 +1492,12 @@ func TestServer_SlowInitNotification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	// Grace period: fast-srv finishes, slow-init-srv (400ms init) does not,
-	// broken-srv crashes. Background picks up the stragglers.
+	// This test checks progressive delivery, not subprocess launch speed.
+	// Establish the already-verified catalog before starting the grace period.
+	if _, err := srv.currentAggregator().DiscoverServer(t.Context(), "fast-srv"); err != nil {
+		srv.shutdown()
+		t.Fatal(err)
+	}
 	srv.listToolsGracePeriod = 100 * time.Millisecond
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1640,7 +1543,6 @@ func TestServer_SlowInitNotification(t *testing.T) {
 
 	// Step 1: Initialize
 	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"test","version":"1.0"}}}`)
-	time.Sleep(100 * time.Millisecond)
 
 	initLine, err := readLine(2 * time.Second)
 	if err != nil {
@@ -1656,7 +1558,7 @@ func TestServer_SlowInitNotification(t *testing.T) {
 		t.Fatalf("Init error: %v", initResp.Error)
 	}
 
-	// Step 2: tools/list — grace period is 100ms, so slow-init-srv (400ms) will be pending
+	// Step 2: tools/list while slow-init-srv is still gated.
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 
 	toolsLine1, err := readLine(5 * time.Second)
@@ -1691,14 +1593,11 @@ func TestServer_SlowInitNotification(t *testing.T) {
 		t.Fatal("slow-init-srv.slow_init_tool should NOT be in first tools/list (grace period too short)")
 	}
 
-	// Step 3: Wait for notifications/tools/list_changed.
-	// The slow-init-srv takes 400ms — the notification should arrive within a
-	// few seconds, NOT after 30s (which would mean it's blocked by broken-srv).
-	start := time.Now()
-	notifLine, err := readLine(10 * time.Second)
-	notifLatency := time.Since(start)
+	// Step 3: Now release initialization and wait for the notification.
+	releaseSlow()
+	notifLine, err := readLine(5 * time.Second)
 	if err != nil {
-		t.Fatalf("notification read: %v (waited %v — broken-srv may be blocking notification)", err, notifLatency)
+		t.Fatalf("notification read: %v", err)
 	}
 	var notif struct {
 		Method string `json:"method"`
@@ -1709,15 +1608,6 @@ func TestServer_SlowInitNotification(t *testing.T) {
 	if notif.Method != "notifications/tools/list_changed" {
 		t.Fatalf("Expected notifications/tools/list_changed, got %q", notif.Method)
 	}
-	t.Logf("Received notifications/tools/list_changed after %v", notifLatency)
-
-	// The notification should arrive promptly (slow-init-srv finishes in ~400ms
-	// after the grace period). If it takes >5s, the notification is likely blocked
-	// by the broken server's retries/timeouts.
-	if notifLatency > 5*time.Second {
-		t.Errorf("Notification took %v — should arrive within a few seconds, not blocked by broken servers", notifLatency)
-	}
-
 	// Step 4: Second tools/list should include the slow-init-srv's tools
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
 

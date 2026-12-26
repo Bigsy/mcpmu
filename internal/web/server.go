@@ -163,6 +163,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /servers/{name}", s.handleServerDetailPage)
 	mux.HandleFunc("GET /namespaces", s.handleNamespacesPage)
 	mux.HandleFunc("GET /namespaces/{name}", s.handleNamespaceDetailPage)
+	mux.HandleFunc("GET /sessions", s.handleSessions)
+	mux.HandleFunc("GET /fragments/sessions", s.handleSessionsFragment)
 	mux.HandleFunc("GET /metrics", s.handleMetricsPage)
 	mux.HandleFunc("GET /metrics/errors", s.handleMetricsErrors)
 
@@ -231,6 +233,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 // pageTemplates lists the page templates that each get their own clone of the layout.
 var pageTemplates = []string{
 	"templates/servers.html",
+	"templates/sessions.html",
 	"templates/server_detail.html",
 	"templates/server_form.html",
 	"templates/namespaces.html",
@@ -261,6 +264,7 @@ func parseTemplates(authEnabled bool) (map[string]*template.Template, error) {
 			_, ok := m[key]
 			return ok
 		},
+		"since": time.Since,
 		"formatUptime": func(d time.Duration) string {
 			if d <= 0 {
 				return "\u2014"

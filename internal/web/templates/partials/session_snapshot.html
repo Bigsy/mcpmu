@@ -1,0 +1,62 @@
+{{define "session_snapshot"}}
+<div class="session-summary text-sm">
+  <span class="pill {{if eq .State "Running"}}pill-running{{else}}pill-stopped{{end}}">{{.State}}</span>
+  {{if .PID}}<span class="mono">PID {{.PID}}</span>{{end}}
+  {{if .Runtime}}<span>Config applied {{.Runtime.Reload.AppliedAt.UTC.Format "02 Jan 15:04:05 UTC"}}</span>{{end}}
+  <span class="text-muted">Checked {{.CheckedAt.UTC.Format "15:04:05 UTC"}}</span>
+</div>
+{{if .Notice}}
+<div class="card"><div class="card-body">
+  {{if eq .State "Running"}}<strong>{{.Clients}} connected</strong>{{end}}
+  <p class="text-muted">{{.Notice}}</p>
+</div></div>
+{{end}}
+{{with .Runtime}}
+  {{with .Reload.FailedAt}}
+    <div class="card card-body session-warning" role="alert">Reload failed at {{.UTC.Format "15:04:05 UTC"}}. {{$.Runtime.Reload.Error}}</div>
+  {{end}}
+  <div class="stat-tiles">
+    <div class="stat-tile"><div class="stat-value">{{$.Clients}}</div><div class="stat-label">Connected sessions</div></div>
+    <div class="stat-tile"><div class="stat-value">{{len .Instances}}</div><div class="stat-label">Running instances</div></div>
+    <div class="stat-tile"><div class="stat-value">{{$.Active}}</div><div class="stat-label">Active calls</div></div>
+    <div class="stat-tile"><div class="stat-value">{{$.Calls}}</div><div class="stat-label">Calls across current sessions</div></div>
+  </div>
+  <div class="card section">
+    <div class="card-header"><h2>Connected agents</h2></div>
+    {{if .Clients}}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Client</th><th>Session</th><th>Namespace</th><th>Connected for</th><th>Active</th><th>Calls</th></tr></thead>
+      <tbody>{{range .Clients}}
+      <tr><td class="td-name">{{if .Client}}{{.Client}}{{else}}Unknown client{{end}}</td><td class="mono">{{.ID}}</td>
+        <td>{{if not .Initialized}}Initializing…{{else if .Namespace}}<span class="badge badge-ns">{{.Namespace}}</span>{{else}}All enabled servers{{end}}</td>
+        <td>{{formatUptime (since .ConnectedAt)}}</td><td>{{.ActiveCalls}}</td><td>{{.TotalCalls}}</td></tr>
+      {{end}}</tbody>
+    </table></div>
+    {{else}}<div class="card-body text-muted">No agents connected. The daemon stays running briefly after the last client disconnects.</div>{{end}}
+  </div>
+  <div class="card section">
+    <div class="card-header"><h2>Upstream instances</h2></div>
+    {{if .Instances}}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Server</th><th>Sharing</th><th>Owner</th></tr></thead>
+      <tbody>{{range .Instances}}
+      <tr><td class="td-name">{{.Server}}</td>
+        {{if .IsShared}}<td><span class="badge badge-primary">Shared</span></td><td>Daemon</td>
+        {{else}}<td><span class="badge badge-info">Private</span></td><td class="mono">{{.Session}}</td>{{end}}
+      </tr>
+      {{end}}</tbody>
+    </table></div>
+    {{else}}<div class="card-body text-muted">No running upstreams. Servers normally start on demand.</div>{{end}}
+  </div>
+  {{if .Discovery}}
+  <div class="card section session-warning">
+    <div class="card-header"><h2>Discovery issues ({{len .Discovery}})</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Server</th><th>Owner</th><th>Reason</th><th>Tool catalog</th></tr></thead>
+      <tbody>{{range .Discovery}}<tr><td class="td-name">{{.Server}}</td><td>{{if .Session}}{{.Session}}{{else}}Daemon{{end}}</td>
+        <td>{{.Reason}}</td><td>{{if .LastGood}}Last verified tools retained{{else}}Unavailable{{end}}</td></tr>{{end}}</tbody>
+    </table></div>
+  </div>
+  {{end}}
+{{end}}
+{{end}}

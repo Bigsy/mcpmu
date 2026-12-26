@@ -114,7 +114,7 @@ type serverDetailData struct {
 	Tools      []toolDisplay
 	Uptime     time.Duration
 	Namespaces []string
-	Cached     bool
+	CachedAt   *time.Time
 	IsLoggedIn bool // true if HTTP server has stored OAuth credentials
 	Usage      serverUsageVM
 }
@@ -153,7 +153,7 @@ func (s *Server) handleServerDetailPage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	data.Tools, data.Cached = s.displayTools(name, srv)
+	data.Tools, data.CachedAt = s.displayTools(name, srv)
 
 	// Check OAuth login status for HTTP servers.
 	// Check both the live handle (if running) and the credential store (if stopped).
@@ -185,23 +185,23 @@ func (s *Server) handleServerDetailPage(w http.ResponseWriter, r *http.Request) 
 }
 
 // displayTools prefers live discovery and falls back to the shared cache.
-func (s *Server) displayTools(name string, srv config.ServerConfig) ([]toolDisplay, bool) {
+func (s *Server) displayTools(name string, srv config.ServerConfig) ([]toolDisplay, *time.Time) {
 	var tools []toolDisplay
 	if live, ok := s.status.Tools(name); ok && len(live) > 0 {
 		for _, t := range live {
 			tools = append(tools, toolDisplay{Name: t.Name, Description: t.Description, Denied: srv.IsToolDenied(t.Name)})
 		}
-		return tools, false
+		return tools, nil
 	}
 	if s.toolCache != nil {
-		if cached, ok := s.toolCache.Get(name); ok {
-			for _, t := range cached {
+		if cached, ok := s.toolCache.Entry(name); ok {
+			for _, t := range cached.Tools {
 				tools = append(tools, toolDisplay{Name: t.Name, Description: t.Description, Denied: srv.IsToolDenied(t.Name), TokenCount: t.TokenCount})
 			}
-			return tools, true
+			return tools, &cached.UpdatedAt
 		}
 	}
-	return nil, false
+	return nil, nil
 }
 
 // namespacesPageData is the template data for the namespaces list page.

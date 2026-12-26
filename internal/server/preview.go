@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/Bigsy/mcpmu/internal/config"
 	"github.com/tiktoken-go/tokenizer"
@@ -25,8 +26,9 @@ type NamespacePreview struct {
 }
 
 type PreviewServer struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
+	DiscoveredAt *time.Time `json:"discoveredAt,omitempty"`
+	Name         string     `json:"name"`
+	State        string     `json:"state"`
 }
 
 type DeniedTool struct {
@@ -46,21 +48,26 @@ func PreviewNamespace(cfg *config.Config, cache *config.ToolCache, namespace str
 	for _, name := range ns.ServerIDs {
 		srv, exists := cfg.GetServer(name)
 		if !exists {
-			p.Servers = append(p.Servers, PreviewServer{name, "missing"})
+			p.Servers = append(p.Servers, PreviewServer{Name: name, State: "missing"})
 			p.Partial = true
 			continue
 		}
 		if !srv.IsEnabled() {
-			p.Servers = append(p.Servers, PreviewServer{name, "disabled"})
+			p.Servers = append(p.Servers, PreviewServer{Name: name, State: "disabled"})
 			continue
 		}
-		cached, ok := cache.Get(name)
+		entry, ok := cache.Entry(name)
 		if !ok {
-			p.Servers = append(p.Servers, PreviewServer{name, "uncached"})
+			p.Servers = append(p.Servers, PreviewServer{Name: name, State: "uncached"})
 			p.Partial = true
 			continue
 		}
-		p.Servers = append(p.Servers, PreviewServer{name, "cached"})
+		state := PreviewServer{Name: name, State: "cached"}
+		if !entry.UpdatedAt.IsZero() {
+			state.DiscoveredAt = &entry.UpdatedAt
+		}
+		p.Servers = append(p.Servers, state)
+		cached := entry.Tools
 		// Match the live catalog's last definition per tool and sorted order.
 		byName := make(map[string]config.CachedTool, len(cached))
 		for _, tool := range cached {

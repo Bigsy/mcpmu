@@ -44,7 +44,11 @@ executable. For HTTP, an empty override suppresses the inherited value.
 Store secrets in the process environment since `--env` writes values to disk.
 Neither command starts a daemon/upstream, writes config, repairs runtime files,
 queries credentials or performs OAuth. The daemon may have inherited a different
-environment. TUI/web statuses refer only to their own management session.
+environment. The TUI and web Servers page report manager state.
+The read-only web Sessions page shows the shared daemon, including
+connection duration, active calls, private instance ownership and discovery
+issues. It refreshes every three seconds while visible. Clear the refresh
+checkbox to pause polling.
 
 JSON contains `configPath`, `defaultsUsed`, `configValid`, `scope`, `daemonEnabled`,
 `daemonState`, `checks`, and optional `buildCompatible`/`daemon`/`clientFeatures`
@@ -54,6 +58,29 @@ the server is shared — see [Client features](#client-features-elicitation)). E
 Values of environment variables and headers are never printed. Exit 0 includes
 an absent daemon and contextual availability warnings; invalid/unreadable config
 or definite doctor prerequisite failures exit 1. An absent config uses empty defaults.
+
+## Configuration backups
+
+```bash
+mcpmu backup list [--json]
+mcpmu backup restore <id|latest> [--yes]
+mcpmu -c /path/to/work.json backup list
+```
+
+Each edit through mcpmu saves the previous valid file in a sibling directory
+named after the resolved config, for example `config.json.backups/`.
+mcpmu keeps the five newest snapshots. First creation, rejected edits and
+external file edits do not create snapshots. List output is newest first and
+includes only UTC-based IDs and timestamps. The directory is private (0700)
+and files use 0600 on Unix. **Inline secrets are copied too**, even when
+a later edit removes them. Metrics, keyring items and tool caches are separate.
+
+Restore prompts unless you pass `--yes`. It validates the selected snapshot,
+then replaces the full active file. If the current file is valid, it becomes
+the newest backup, so another restore of `latest` can undo the change. If the
+file is invalid or missing, restore still works but cannot back up its contents.
+Copy a broken file first if you need it. Use the same `--config` path as the
+original edit. A failed backup write prevents overwriting a valid config.
 
 ## Server management
 
@@ -309,6 +336,8 @@ Preview uses the selected config and its `toolcache.json`. It makes no upstream
 requests or writes. Server states are `cached`, `uncached`, `missing` and
 `disabled`. A missing or unreadable cache yields a partial result for enabled
 servers. A cached empty list is a known result. Cached tools can be stale.
+The text view shows discovery time and age. JSON includes `discoveredAt` on
+each cached server when known. Renaming the server preserves that time.
 Start the server in a manager or request tools from a client to refresh discovery.
 
 JSON includes allowed target names in `available`, blocked names and reasons

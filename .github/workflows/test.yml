@@ -64,8 +64,11 @@ jobs:
       - name: Verify Linux binary
         run: ./mcpmu-linux-amd64 --help
 
-      - name: Self-contained reload and diagnostics smoke
-        run: ./scripts/smoke.sh smoke_selective_reload
+      - name: Self-contained CLI, daemon and web smoke tests
+        run: |
+          ./scripts/smoke.sh smoke_selective_reload smoke_status_preview \
+            smoke_web_config_cache smoke_backup_restore smoke_daemon_control \
+            smoke_daemon_private_instances smoke_serve_compress
 
   macos:
     name: Native macOS lifecycle

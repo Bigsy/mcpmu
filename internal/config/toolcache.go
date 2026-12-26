@@ -144,15 +144,18 @@ func (tc *ToolCache) Update(serverID string, tools []CachedToolInput) error {
 
 // Get retrieves cached tools for a server.
 func (tc *ToolCache) Get(serverID string) ([]CachedTool, bool) {
+	entry, ok := tc.Entry(serverID)
+	return entry.Tools, ok
+}
+
+// Entry returns a read-only snapshot including the last discovery time.
+func (tc *ToolCache) Entry(serverID string) (ServerToolCache, bool) {
 	tc.refresh()
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
 
 	entry, ok := tc.cache.Servers[serverID]
-	if !ok {
-		return nil, false
-	}
-	return entry.Tools, true
+	return entry, ok
 }
 
 // Delete removes a server from the cache.
@@ -180,7 +183,7 @@ func (tc *ToolCache) Rename(oldID, newID string) error {
 		for i, t := range entry.Tools {
 			entry.Tools[i].TokenCount = CountAggregatedToolTokens(newID, t.input())
 		}
-		entry.UpdatedAt = time.Now()
+		// Renaming changes token costs, but does not rediscover tools.
 		delete(file.Servers, oldID)
 		file.Servers[newID] = entry
 	})

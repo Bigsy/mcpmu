@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Bigsy/mcpmu/internal/config"
 	"github.com/Bigsy/mcpmu/internal/server"
@@ -53,7 +54,18 @@ func previewText(p server.NamespacePreview) string {
 	}
 	fmt.Fprintf(&b, "Servers: %d assigned\n", len(p.Servers))
 	for _, srv := range p.Servers {
-		fmt.Fprintf(&b, "  %s (%s)\n", displayName(srv.Name), srv.State)
+		state := srv.State
+		if srv.DiscoveredAt != nil {
+			age := time.Since(*srv.DiscoveredAt)
+			when := srv.DiscoveredAt.Local().Format(time.RFC3339)
+			state += ", discovered " + when
+			if age >= 0 {
+				state += fmt.Sprintf(", %s ago", age.Truncate(time.Second))
+			}
+		} else if state == "cached" {
+			state += ", discovery time unknown"
+		}
+		fmt.Fprintf(&b, "  %s (%s)\n", displayName(srv.Name), state)
 	}
 	fmt.Fprintf(&b, "Tools: %d available, %d denied\n", len(p.Available), len(p.Denied))
 	fmt.Fprintf(&b, "Compression: %s\n", p.Compression)

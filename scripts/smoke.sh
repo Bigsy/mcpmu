@@ -41,14 +41,6 @@ build_binary() {
   go build -o mcpmu ./cmd/mcpmu
 }
 
-# Make a throwaway config file and echo its path.
-new_temp_config() {
-  local f
-  f=$(mktemp -t mcpmu-smoke.XXXXXX).json
-  echo '{"schemaVersion":1,"servers":{},"namespaces":{}}' > "$f"
-  echo "$f"
-}
-
 # Drive an MCP session through `mcpmu serve --stdio` against the given config.
 # Args: config_path, namespace, tool_name, json_arguments
 # Echoes the raw NDJSON the server emitted.
@@ -99,7 +91,7 @@ cf_access_creds_from_local_config() {
 # environment wins, so CI and other machines can supply them however they like;
 # otherwise they are read from the local mcpmu config. Either way they are never
 # stored in the repo.
-smoke_cf_access_headers() {
+smoke_cf_access_headers() (
   if [[ -z "${CF_ACCESS_CLIENT_ID:-}" || -z "${CF_ACCESS_CLIENT_SECRET:-}" ]]; then
     cf_access_creds_from_local_config
   fi
@@ -109,14 +101,12 @@ smoke_cf_access_headers() {
     return 0
   fi
 
-  local cfg rc=0
-  cfg=$(new_temp_config)
-
-  _smoke_cf_access_headers_inner "$cfg"
-  rc=$?
-  rm -f "$cfg"
-  return "$rc"
-}
+  # Keep the config, backup history and sidecars together for cleanup.
+  local tmp
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  _smoke_cf_access_headers_inner "$tmp/config.json"
+)
 
 _smoke_cf_access_headers_inner() {
   local cfg="$1"
@@ -858,12 +848,15 @@ EOF
 #
 # mcpmu negotiates up to 2025-11-25 upstream, so presenting a 2024 face to the
 # agent left every field above technically present and practically unused.
-smoke_protocol_negotiation() {
-  local cfg negotiated rc=0
+smoke_protocol_negotiation() (
+  local tmp cfg negotiated rc=0
 
   command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not available"; return 0; }
 
-  cfg=$(new_temp_config)
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  cfg="$tmp/config.json"
+  echo '{"schemaVersion":1,"servers":{},"namespaces":{}}' > "$cfg"
 
   ask_version() {
     local requested="$1"
@@ -890,9 +883,8 @@ smoke_protocol_negotiation() {
     rc=1
   fi
 
-  rm -f "$cfg"
   return "$rc"
-}
+)
 
 # Verifies the request lifecycle end to end: a cancelled tool call is withdrawn
 # from the upstream server, and progress notifications reach the client carrying
@@ -1433,7 +1425,24 @@ smoke_status_preview() {
   python3 scripts/smoke_status.py ./mcpmu
 }
 
+smoke_backup_restore() (
+  command -v jq >/dev/null 2>&1 || { echo "SKIP: jq is required"; return 0; }
+  local tmp cfg
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  cfg="$tmp/config.json"
+  ./mcpmu -c "$cfg" add original -- echo original || return 1
+  cp "$cfg" "$tmp/original" || return 1
+  ./mcpmu -c "$cfg" add second -- echo second || return 1
+  ./mcpmu -c "$cfg" backup list --json | jq -e 'length == 1' >/dev/null || return 1
+  ./mcpmu -c "$cfg" backup restore latest --yes || return 1
+  cmp "$cfg" "$tmp/original" || return 1
+  ./mcpmu -c "$cfg" backup restore latest --yes || return 1
+  jq -e '.servers | keys == ["original","second"]' "$cfg" >/dev/null
+)
+
 SMOKE_CHECKS=(
+  smoke_backup_restore
   smoke_status_preview
   smoke_web_config_cache
   smoke_add_sharing

@@ -57,17 +57,7 @@ func Mutate(path string, fn func(*Config) error) (*Config, error) {
 // throwaway instance loaded from disk, so the caller's in-memory view matches
 // the file. A nil tc behaves like Mutate.
 func MutateWithCache(path string, tc *ToolCache, fn func(*Config) error) (*Config, error) {
-	if path == "" {
-		var err error
-		path, err = ConfigPath()
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// Lock on the same resolved name SaveTo writes to, so every process —
-	// however it spelled the path — contends on one lock file.
-	lockPath, err := ResolvePath(path)
+	lockPath, err := resolvedConfig(path)
 	if err != nil {
 		return nil, err
 	}
@@ -77,18 +67,23 @@ func MutateWithCache(path string, tc *ToolCache, fn func(*Config) error) (*Confi
 
 	var saved *Config
 	err = flock.WithLock(lockPath, func() error {
-		cfg, err := LoadFrom(path)
-		if err != nil {
+		previous, err := os.ReadFile(lockPath)
+		cfg := NewConfig()
+		if err == nil {
+			cfg, err = decodeConfig(previous)
+			if err != nil {
+				return fmt.Errorf("reload config: %w", err)
+			}
+		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("reload config: %w", err)
 		}
-		cfg.toolCacheOps = nil
 		if err := fn(cfg); err != nil {
 			return err
 		}
 		if err := cfg.Validate(); err != nil {
 			return Errorf(ErrInvalidInput, "invalid config: %w", err)
 		}
-		if err := SaveTo(cfg, path); err != nil {
+		if err := saveWithBackup(lockPath, previous, func() error { return SaveTo(cfg, lockPath) }); err != nil {
 			return fmt.Errorf("save config: %w", err)
 		}
 		saved = cfg
@@ -100,23 +95,26 @@ func MutateWithCache(path string, tc *ToolCache, fn func(*Config) error) (*Confi
 
 	ops := saved.toolCacheOps
 	saved.toolCacheOps = nil
-	if len(ops) > 0 {
-		if tc == nil {
-			tc, err = NewToolCache(path)
-			if err != nil {
-				// The config is saved; a missing cache only means stale
-				// token counts until the next discovery.
-				return saved, nil
-			}
-		}
-		for _, op := range ops {
-			if op.name != "" {
-				_ = tc.Delete(op.name)
-			} else {
-				_ = tc.Rename(op.oldName, op.newName)
-			}
+	applyCacheOps(lockPath, tc, ops)
+	return saved, nil
+}
+
+func applyCacheOps(path string, tc *ToolCache, ops []toolCacheOp) {
+	if len(ops) == 0 {
+		return
+	}
+	if tc == nil {
+		var err error
+		tc, err = NewToolCache(path)
+		if err != nil {
+			return
 		}
 	}
-
-	return saved, nil
+	for _, op := range ops {
+		if op.name != "" {
+			_ = tc.Delete(op.name)
+		} else {
+			_ = tc.Rename(op.oldName, op.newName)
+		}
+	}
 }

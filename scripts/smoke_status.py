@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import select
+import socket
+import urllib.request
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,35 @@ def mock(root):
                 time.sleep(.02)
             result = {"content": []}
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+
+
+def check_sessions(base, env):
+    """Confirm web inspection sees the same live daemon as the CLI."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        addr = "127.0.0.1:" + str(sock.getsockname()[1])
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with subprocess.Popen(base + ["web", "--addr", addr], env=dict(env, MCPMU_WEB_TOKEN=""),
+                          stdout=subprocess.DEVNULL) as web:
+        try:
+            for route in ("/sessions", "/fragments/sessions"):
+                deadline = time.monotonic() + 6
+                while True:
+                    try:
+                        with opener.open("http://" + addr + route, timeout=3) as response:
+                            page = response.read().decode()
+                        break
+                    except OSError:
+                        if web.poll() is not None or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(.05)
+                assert "sensitive" not in page
+                assert all(f">{name}</td>" in page for name in ("one", "two"))
+                assert page.count(">Private</span>") == 2 and page.count(">Shared</span>") == 1
+                assert "executable not found" in page
+        finally:
+            web.terminate()
+            web.wait(timeout=8)
 
 
 def run(binary, root):
@@ -85,6 +116,8 @@ def run(binary, root):
             assert [i["server"] for i in issues] == ["missing"] and "sensitive" not in str(issues)
         preview = cli("namespace", "preview", "work", "--json")
         assert preview["tools"] == listing["tools"] and len(preview["denied"]) == 2, preview
+        assert all("discoveredAt" in s for s in preview["servers"] if s["state"] == "cached")
+        check_sessions(base, env)
         compressed = cli("ns", "preview", "work", "--compress", "medium", "--json")
         assert len(compressed["tools"]) == 3 and "delete" not in str(compressed["tools"])
         assert path.read_text() == valid

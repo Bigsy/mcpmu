@@ -136,6 +136,7 @@
     <div class="card section">
       <div class="card-header">
         <h2>Tools ({{len .Tools}})</h2>
+        {{with .CachedAt}}<span class="text-sm text-muted">{{if .IsZero}}Cached · discovery time unknown{{else}}Cached · {{.UTC.Format "02 Jan 2006 15:04 UTC"}}{{end}}</span>{{end}}
       </div>
       <div class="card-body no-pad">
         {{if .Tools}}

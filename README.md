@@ -128,6 +128,21 @@ browse the official registry, test a server and edit tool permissions.
 
 </details>
 
+### Restore an earlier configuration
+
+mcpmu keeps the five previous valid configurations beside the active file
+when you edit through the CLI, TUI or web UI. Backups contain any inline
+secrets. Keep the backup directory private.
+
+```bash
+mcpmu backup list
+mcpmu backup restore latest   # prompts before replacing the active file
+```
+
+You can also restore a specific ID from the list. See
+[configuration backups](docs/CLI.md#configuration-backups) for recovery
+from an invalid edit and custom config paths.
+
 ## See which tools get used
 
 Run `mcpmu web` and open [Metrics](http://127.0.0.1:8080/metrics). Select a
@@ -209,6 +224,7 @@ mcpmu ns preview work --compress medium --json
 Preview lists available tools, explains denials and estimates the size of the
 tool definitions an agent would receive. Try a compression level without
 saving it. Preview uses the last cached discovery and never starts a server.
+Each cached server shows when its tools were discovered.
 A partial result lists which servers still need discovery. The JSON
 `tools` array shows the client-facing definitions, including wrappers when
 compression is enabled.
@@ -273,7 +289,12 @@ daemon controls, HTTP security, OAuth, custom headers, and all serve flags.
 
 ## Runtime status and diagnostics
 
-TUI and web statuses describe **this management session**. Their start/stop
+Run `mcpmu web` and open [Sessions](http://127.0.0.1:8080/sessions)
+to watch agents on the shared stdio daemon. Check which upstreams are
+shared, who owns private instances and whether discovery or reload failed.
+The page refreshes every three seconds and lets you pause.
+
+The TUI and web Servers page describe **this management session**. Their start/stop
 controls use a separate supervisor from the daemon serving agent connections.
 A stopped server in a manager may still be running for an agent.
 
