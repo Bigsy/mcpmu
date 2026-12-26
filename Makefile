@@ -20,11 +20,12 @@ test-integration:
 test-all:
 	go test -tags=integration -race -timeout=5m ./...
 
-# ./... rather than an enumerated package list: the old list silently missed
-# every package added since it was written (metrics, httpserve, ...).
+# Match .github/workflows/test.yml. Isolate analysis data from other linter versions.
+LINT_VERSION := v2.12.2
+LINT_GO := go1.26.2
 lint:
-	@mkdir -p /tmp/mcpmu-gocache /tmp/mcpmu-golangci
-	GOCACHE=/tmp/mcpmu-gocache GOLANGCI_LINT_CACHE=/tmp/mcpmu-golangci golangci-lint run ./...
+	GOLANGCI_LINT_CACHE="$(shell go env GOCACHE)/mcpmu-lint-$(LINT_VERSION)-$(LINT_GO)" \
+	GOTOOLCHAIN=$(LINT_GO) go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINT_VERSION) run ./...
 
 fix:
 	go fix ./...

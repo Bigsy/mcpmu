@@ -147,8 +147,6 @@
   <div class="card-body no-pad">
     {{if .ServerTools}}
       {{$nsName := .Name}}
-      {{$permMap := .PermMap}}
-      {{$permSet := .PermSet}}
       {{$effectiveDefaults := .EffectiveDefaults}}
       {{range .Servers}}
         {{$server := .Name}}
@@ -165,8 +163,6 @@
           {{range $tools}}
             {{if .Denied}}
             {{/* Server-level denied: show as locked, allow clearing stale overrides */}}
-            {{$key := permKey $server .Name}}
-            {{$hasStale := mapHas $permSet $key}}
             <div class="tool-item" data-scroll-key="{{$server}}::{{.Name}}">
               <div class="flex items-center gap-2">
                 <span class="badge badge-danger" style="width: 20px; text-align: center;">X</span>
@@ -174,7 +170,7 @@
                 <span class="text-xs" style="color: var(--danger);">(server denied)</span>
               </div>
               <div class="btn-group">
-                {{if $hasStale}}
+                {{if .Explicit}}
                   <form method="POST" action="/namespaces/{{$nsName}}/permission" hx-post="/namespaces/{{$nsName}}/permission" style="margin:0">
                     <input type="hidden" name="action" value="unset">
                     <input type="hidden" name="server" value="{{$server}}">
@@ -186,13 +182,10 @@
               </div>
             </div>
             {{else}}
-            {{$key := permKey $server .Name}}
-            {{$hasExplicit := mapHas $permSet $key}}
-            {{$enabled := mapGet $permMap $key}}
             <div class="tool-item" data-scroll-key="{{$server}}::{{.Name}}">
               <div class="flex items-center gap-2">
-                {{if $hasExplicit}}
-                  {{if $enabled}}
+                {{if .Explicit}}
+                  {{if .Allowed}}
                     <span class="badge badge-success" style="width: 20px; text-align: center;">+</span>
                     <span class="mono text-sm">{{.Name}}</span>
                   {{else}}
@@ -200,7 +193,7 @@
                     <span class="mono text-sm" style="color: var(--text-faint); text-decoration: line-through;">{{.Name}}</span>
                   {{end}}
                 {{else}}
-                  {{if $effectiveDeny}}
+                  {{if not .Allowed}}
                     <span class="badge badge-danger" style="width: 20px; text-align: center; opacity: 0.5;">&minus;</span>
                     <span class="mono text-sm text-faint" style="text-decoration: line-through;" title="Effectively denied (no override, default=deny)">{{.Name}}</span>
                   {{else}}
@@ -210,7 +203,7 @@
                 {{end}}
               </div>
               <div class="btn-group">
-                {{if and $hasExplicit $enabled}}
+                {{if and .Explicit .Allowed}}
                   <form method="POST" action="/namespaces/{{$nsName}}/permission" hx-post="/namespaces/{{$nsName}}/permission" style="margin:0">
                     <input type="hidden" name="action" value="set">
                     <input type="hidden" name="server" value="{{$server}}">
@@ -224,7 +217,7 @@
                     <input type="hidden" name="tool" value="{{.Name}}">
                     <button type="submit" class="btn-icon" title="Clear override" style="font-size:11px; color: var(--text-faint);">clear</button>
                   </form>
-                {{else if and $hasExplicit (not $enabled)}}
+                {{else if and .Explicit (not .Allowed)}}
                   <form method="POST" action="/namespaces/{{$nsName}}/permission" hx-post="/namespaces/{{$nsName}}/permission" style="margin:0">
                     <input type="hidden" name="action" value="set">
                     <input type="hidden" name="server" value="{{$server}}">
@@ -264,10 +257,9 @@
       {{end}}
     {{else if .Permissions}}
       <!-- Fallback: show flat table if no tools discovered -->
-      {{$deniedToolSet := .DeniedToolSet}}
       <table>
         <thead>
-          <tr data-scroll-key="{{.Server}}::{{.ToolName}}">
+          <tr>
             <th>Server</th>
             <th>Tool</th>
             <th>Permission</th>
@@ -276,11 +268,10 @@
         </thead>
         <tbody>
           {{range .Permissions}}
-          {{$isDenied := mapHas $deniedToolSet (permKey .Server .ToolName)}}
-          <tr>
+          <tr data-scroll-key="{{.Server}}::{{.ToolName}}">
             <td class="td-name"><a href="/servers/{{.Server}}">{{.Server}}</a></td>
             <td>
-              {{if $isDenied}}
+              {{if .GloballyDenied}}
                 <span class="mono text-sm" style="color: var(--text-faint); text-decoration: line-through;">{{.ToolName}}</span>
                 <span class="text-xs" style="color: var(--danger);">(server denied)</span>
               {{else}}
@@ -288,7 +279,7 @@
               {{end}}
             </td>
             <td>
-              {{if $isDenied}}
+              {{if .GloballyDenied}}
                 <span class="perm-deny">X Server denied</span>
               {{else if .Enabled}}
                 <span class="perm-allow">&#10003; Allow</span>
@@ -297,7 +288,7 @@
               {{end}}
             </td>
             <td class="td-actions">
-              {{if $isDenied}}
+              {{if .GloballyDenied}}
                 {{/* Allow clearing stale overrides even on server-denied tools */}}
                 <form method="POST" action="/namespaces/{{$.Name}}/permission" hx-post="/namespaces/{{$.Name}}/permission" style="margin:0; display:inline">
                   <input type="hidden" name="action" value="unset">

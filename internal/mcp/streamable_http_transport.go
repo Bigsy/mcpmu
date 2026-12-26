@@ -11,7 +11,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -1051,56 +1050,9 @@ func (e *ProtocolVersionError) Error() string {
 
 func (e *ProtocolVersionError) Unwrap() error { return e.Cause }
 
-// HTTPClientConfig holds configuration for creating an HTTP transport from server config.
-type HTTPClientConfig struct {
-	URL         string
-	BearerToken string
-	Headers     map[string]string
-}
-
-// ValidateBearerTokenEnvVar checks if the bearer token environment variable is set.
-// Returns an error if the env var is configured but not present.
-func ValidateBearerTokenEnvVar(envVarName string) (string, error) {
-	if envVarName == "" {
-		return "", nil
-	}
-	if !isValidEnvVarName(envVarName) {
-		return "", fmt.Errorf("invalid bearer token env var name %q", envVarName)
-	}
-	val, ok := os.LookupEnv(envVarName)
-	if !ok || strings.TrimSpace(val) == "" {
-		return "", fmt.Errorf("bearer token env var %s is not set", envVarName)
-	}
-	if strings.ContainsAny(val, "\r\n") {
-		return "", fmt.Errorf("bearer token env var %s must not contain newlines", envVarName)
-	}
-	return val, nil
-}
-
 // MarshalJSON for AuthStatus to use string representation.
 func (a AuthStatus) MarshalJSON() ([]byte, error) {
 	return json.Marshal(string(a))
-}
-
-func isValidEnvVarName(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		isLetter := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
-		isDigit := b >= '0' && b <= '9'
-		if i == 0 {
-			if !isLetter && b != '_' {
-				return false
-			}
-			continue
-		}
-		if !isLetter && !isDigit && b != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 // UnmarshalJSON for AuthStatus.

@@ -80,3 +80,50 @@ func (c *Config) ReplaceToolPermissions(namespace string, permissions []ToolPerm
 	c.ToolPermissions = next
 	return nil
 }
+
+// NamespaceRules returns the rules that can take effect, in config order.
+// Imported lists may have duplicates. Keep the raw slice intact for round trips
+// and match GetToolPermission's first-match lookup in lists and editors.
+func (c *Config) NamespaceRules(namespace string) []ToolPermission {
+	seen := make(map[[2]string]bool)
+	var rules []ToolPermission
+	for _, p := range c.ToolPermissions {
+		key := [2]string{p.Server, p.ToolName}
+		if p.Namespace == namespace && !seen[key] {
+			seen[key] = true
+			rules = append(rules, p)
+		}
+	}
+	return rules
+}
+
+// ToolRule holds the inputs to a decision, including unsaved editor overrides.
+type ToolRule struct {
+	GloballyDenied bool
+	Explicit       bool
+	Enabled        bool
+}
+
+// ResolveTool applies global deny, explicit rule, server default and namespace
+// default in order. An empty rule gives the effective default for the server.
+func (ns NamespaceConfig) ResolveTool(server string, rule ToolRule) (bool, string) {
+	if rule.GloballyDenied {
+		return false, "tool is globally denied on this server"
+	}
+	if rule.Explicit {
+		if !rule.Enabled {
+			return false, "tool is explicitly denied in this namespace"
+		}
+		return true, ""
+	}
+	if deny, ok := ns.ServerDefaults[server]; ok {
+		if deny {
+			return false, "tool is not explicitly allowed and server denies by default in this namespace"
+		}
+		return true, ""
+	}
+	if ns.DenyByDefault {
+		return false, "tool is not explicitly allowed and namespace denies by default"
+	}
+	return true, ""
+}

@@ -1,6 +1,7 @@
 package views
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Bigsy/mcpmu/internal/config"
@@ -23,14 +24,11 @@ func TestToolPermissions_Show(t *testing.T) {
 			{Name: "write_file", Description: "Write a file"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "Server 1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 	permissions := []config.ToolPermission{
 		{Namespace: "ns1", Server: "Server 1", ToolName: "read_file", Enabled: true},
 	}
 
-	perms.Show("ns1", serverTools, servers, permissions, false, nil, nil)
+	perms.Show("ns1", serverTools, &config.Config{ToolPermissions: permissions})
 
 	if !perms.IsVisible() {
 		t.Error("should be visible after Show")
@@ -38,7 +36,7 @@ func TestToolPermissions_Show(t *testing.T) {
 	if perms.namespaceID != "ns1" {
 		t.Errorf("expected namespace 'ns1', got %q", perms.namespaceID)
 	}
-	if perms.denyByDefault {
+	if perms.namespace.DenyByDefault {
 		t.Error("denyByDefault should be false")
 	}
 
@@ -57,13 +55,10 @@ func TestToolPermissions_Show_WithDenyByDefault(t *testing.T) {
 			{Name: "read_file", Description: "Read a file"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "Server 1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
-	perms.Show("ns1", serverTools, servers, nil, true, nil, nil)
+	perms.Show("ns1", serverTools, &config.Config{Namespaces: map[string]config.NamespaceConfig{"ns1": {DenyByDefault: true}}})
 
-	if !perms.denyByDefault {
+	if !perms.namespace.DenyByDefault {
 		t.Error("denyByDefault should be true")
 	}
 }
@@ -75,7 +70,7 @@ func TestToolPermissions_Hide(t *testing.T) {
 	serverTools := map[string][]events.McpTool{
 		"Server 1": {{Name: "tool1"}},
 	}
-	perms.Show("ns1", serverTools, nil, nil, false, nil, nil)
+	perms.Show("ns1", serverTools, &config.Config{})
 
 	if !perms.IsVisible() {
 		t.Fatal("should be visible")
@@ -95,7 +90,6 @@ func TestToolPermItem_Interface(t *testing.T) {
 		serverName:  "Server 1",
 		toolName:    "read_file",
 		description: "Read a file",
-		enabled:     true,
 		isHeader:    false,
 	}
 
@@ -164,11 +158,8 @@ func TestToolPermissions_FinishDiscovery(t *testing.T) {
 			{Name: "write_file", Description: "Write a file"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "Server 1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
-	perms.FinishDiscovery(serverTools, servers, nil, false, nil, nil)
+	perms.FinishDiscovery(serverTools, config.NewConfig())
 
 	if perms.IsDiscovering() {
 		t.Error("should not be in discovering mode after FinishDiscovery")
@@ -197,12 +188,9 @@ func TestToolPermissions_BulkEnableSafe(t *testing.T) {
 			{Name: "custom_tool", Description: "Custom"}, // unknown
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "Server 1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// Test with denyByDefault=true (need to explicitly allow safe tools)
-	perms.Show("ns1", serverTools, servers, nil, true, nil, nil)
+	perms.Show("ns1", serverTools, &config.Config{Namespaces: map[string]config.NamespaceConfig{"ns1": {DenyByDefault: true}}})
 	perms.applyBulkEnableSafe()
 
 	// Safe tools should be explicitly allowed
@@ -233,12 +221,9 @@ func TestToolPermissions_BulkDenyAll(t *testing.T) {
 			{Name: "write_file", Description: "Write"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "Server 1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// Test with denyByDefault=false (need to explicitly deny all)
-	perms.Show("ns1", serverTools, servers, nil, false, nil, nil)
+	perms.Show("ns1", serverTools, &config.Config{})
 	perms.applyBulkDenyAll()
 
 	// All tools should be explicitly denied
@@ -270,13 +255,10 @@ func TestToolPermissions_AutoStartedServersInResult(t *testing.T) {
 	serverTools := map[string][]events.McpTool{
 		"Server 1": {{Name: "tool1"}},
 	}
-	servers := []config.ServerEntry{
-		{Name: "Server 1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// Start with auto-started servers tracked
 	perms.ShowDiscovering("ns1", []string{"Server 1", "Server 2"})
-	perms.FinishDiscovery(serverTools, servers, nil, false, nil, nil)
+	perms.FinishDiscovery(serverTools, config.NewConfig())
 
 	// Verify auto-started servers are still tracked
 	got := perms.GetAutoStartedServers()
@@ -303,14 +285,10 @@ func TestToolPermissions_Show_WithServerDefaults(t *testing.T) {
 			{Name: "get_time", Description: "Get time"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-		{Name: "srv2", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// Namespace allows by default, but srv1 denies by default
 	serverDefaults := map[string]bool{"srv1": true}
-	perms.Show("ns1", serverTools, servers, nil, false, serverDefaults, nil)
+	perms.Show("ns1", serverTools, &config.Config{Namespaces: map[string]config.NamespaceConfig{"ns1": {ServerDefaults: serverDefaults}}})
 
 	// srv1 tools should default to denied (server default deny)
 	// No explicit permissions, so they should not be in currentPerms
@@ -332,10 +310,11 @@ func TestToolPermissions_Show_WithServerDefaults(t *testing.T) {
 		if !ok || ti.isHeader {
 			continue
 		}
-		if ti.serverID == "srv1" && ti.enabled {
+		enabled, _ := perms.resolve(ti.serverID, ti.toolName)
+		if ti.serverID == "srv1" && enabled {
 			t.Errorf("srv1 tool %q should be disabled (server default deny)", ti.toolName)
 		}
-		if ti.serverID == "srv2" && !ti.enabled {
+		if ti.serverID == "srv2" && !enabled {
 			t.Errorf("srv2 tool %q should be enabled (namespace default allow)", ti.toolName)
 		}
 	}
@@ -351,13 +330,10 @@ func TestToolPermissions_Toggle_WithServerDefault(t *testing.T) {
 			{Name: "read_file", Description: "Read"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// srv1 denies by default
 	serverDefaults := map[string]bool{"srv1": true}
-	perms.Show("ns1", serverTools, servers, nil, false, serverDefaults, nil)
+	perms.Show("ns1", serverTools, &config.Config{Namespaces: map[string]config.NamespaceConfig{"ns1": {ServerDefaults: serverDefaults}}})
 
 	// Initially no explicit perm; default is deny
 	if _, exists := perms.currentPerms["srv1:read_file"]; exists {
@@ -398,14 +374,10 @@ func TestToolPermissions_BulkEnableSafe_WithServerDefaults(t *testing.T) {
 			{Name: "get_info", Description: "Get info"}, // safe
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-		{Name: "srv2", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// srv1 denies by default, namespace allows by default
 	serverDefaults := map[string]bool{"srv1": true}
-	perms.Show("ns1", serverTools, servers, nil, false, serverDefaults, nil)
+	perms.Show("ns1", serverTools, &config.Config{Namespaces: map[string]config.NamespaceConfig{"ns1": {ServerDefaults: serverDefaults}}})
 	perms.applyBulkEnableSafe()
 
 	// srv1:read_file should be explicitly allowed (server default is deny)
@@ -434,12 +406,9 @@ func TestToolPermissions_Show_WithGlobalDeny(t *testing.T) {
 			{Name: "delete_file", Description: "Delete"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-	}
-	globalDenied := map[string][]string{"srv1": {"delete_file"}}
+	globalDenied := []string{"delete_file"}
 
-	perms.Show("ns1", serverTools, servers, nil, false, nil, globalDenied)
+	perms.Show("ns1", serverTools, &config.Config{Servers: map[string]config.ServerConfig{"srv1": {DeniedTools: globalDenied}}})
 
 	// Both tools should appear in the list (globally denied ones are visible but locked)
 	items := perms.list.Items()
@@ -458,12 +427,9 @@ func TestToolPermissions_Toggle_GlobalDenyIsNoOp(t *testing.T) {
 			{Name: "delete_file", Description: "Delete"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-	}
-	globalDenied := map[string][]string{"srv1": {"delete_file"}}
+	globalDenied := []string{"delete_file"}
 
-	perms.Show("ns1", serverTools, servers, nil, false, nil, globalDenied)
+	perms.Show("ns1", serverTools, &config.Config{Servers: map[string]config.ServerConfig{"srv1": {DeniedTools: globalDenied}}})
 
 	// Move cursor to the tool (skip past header at index 0)
 	perms.list.Select(1)
@@ -474,6 +440,9 @@ func TestToolPermissions_Toggle_GlobalDenyIsNoOp(t *testing.T) {
 
 	if _, exists := perms.currentPerms["srv1:delete_file"]; exists {
 		t.Error("toggle on globally denied tool should be a no-op")
+	}
+	if !strings.Contains(perms.RenderOverlay("", 100, 50), "mcpmu server allow-tool") {
+		t.Error("locked tool should show how to remove the global deny")
 	}
 }
 
@@ -488,12 +457,9 @@ func TestToolPermissions_BulkEnableSafe_SkipsGlobalDeny(t *testing.T) {
 			{Name: "get_info", Description: "Get info"}, // safe but globally denied
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-	}
-	globalDenied := map[string][]string{"srv1": {"get_info"}}
+	globalDenied := []string{"get_info"}
 
-	perms.Show("ns1", serverTools, servers, nil, true, nil, globalDenied)
+	perms.Show("ns1", serverTools, &config.Config{Servers: map[string]config.ServerConfig{"srv1": {DeniedTools: globalDenied}}, Namespaces: map[string]config.NamespaceConfig{"ns1": {DenyByDefault: true}}})
 	perms.applyBulkEnableSafe()
 
 	// read_file should be explicitly allowed (safe, not globally denied)
@@ -518,12 +484,9 @@ func TestToolPermissions_BulkDenyAll_SkipsGlobalDeny(t *testing.T) {
 			{Name: "delete_file", Description: "Delete"}, // globally denied
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-	}
-	globalDenied := map[string][]string{"srv1": {"delete_file"}}
+	globalDenied := []string{"delete_file"}
 
-	perms.Show("ns1", serverTools, servers, nil, false, nil, globalDenied)
+	perms.Show("ns1", serverTools, &config.Config{Servers: map[string]config.ServerConfig{"srv1": {DeniedTools: globalDenied}}})
 	perms.applyBulkDenyAll()
 
 	// read_file should be explicitly denied
@@ -557,11 +520,7 @@ func newPermEditorWithTools(t *testing.T) ToolPermissionsModel {
 			{Name: "get_time", Description: "Get time"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-		{Name: "srv2", Config: config.ServerConfig{Command: "cmd"}},
-	}
-	perms.Show("ns1", serverTools, servers, nil, false, nil, nil)
+	perms.Show("ns1", serverTools, &config.Config{})
 	return perms
 }
 
@@ -751,14 +710,10 @@ func TestToolPermissions_BulkDenyAll_WithServerDefaults(t *testing.T) {
 			{Name: "get_time", Description: "Get time"},
 		},
 	}
-	servers := []config.ServerEntry{
-		{Name: "srv1", Config: config.ServerConfig{Command: "cmd"}},
-		{Name: "srv2", Config: config.ServerConfig{Command: "cmd"}},
-	}
 
 	// srv1 denies by default, namespace allows by default
 	serverDefaults := map[string]bool{"srv1": true}
-	perms.Show("ns1", serverTools, servers, nil, false, serverDefaults, nil)
+	perms.Show("ns1", serverTools, &config.Config{Namespaces: map[string]config.NamespaceConfig{"ns1": {ServerDefaults: serverDefaults}}})
 	perms.applyBulkDenyAll()
 
 	// srv1:read_file - server default is deny, so bulk deny should remove explicit (revert to default deny)
@@ -769,5 +724,37 @@ func TestToolPermissions_BulkDenyAll_WithServerDefaults(t *testing.T) {
 	// srv2:get_time - namespace default is allow, so bulk deny should explicitly deny
 	if enabled, exists := perms.currentPerms["srv2:get_time"]; !exists || enabled {
 		t.Error("srv2:get_time should be explicitly denied")
+	}
+}
+
+func TestToolPermissionsFirstMatch(t *testing.T) {
+	cfg := config.NewConfig()
+	cfg.Namespaces["n"] = config.NamespaceConfig{}
+	cfg.ToolPermissions = []config.ToolPermission{
+		{Namespace: "n", Server: "s", ToolName: "read", Enabled: false},
+		{Namespace: "n", Server: "s", ToolName: "read", Enabled: true},
+	}
+	tools := map[string][]events.McpTool{"s": {{Name: "read"}}}
+	for _, discover := range []bool{false, true} {
+		editor := NewToolPermissions(theme.New())
+		editor.SetSize(100, 40)
+		if discover {
+			editor.ShowDiscovering("n", []string{"s"})
+			editor.FinishDiscovery(tools, cfg)
+		} else {
+			editor.Show("n", tools, cfg)
+		}
+		if allowed, explicit := editor.resolve("s", "read"); allowed || !explicit {
+			t.Fatalf("discovery=%t: expected explicit deny", discover)
+		}
+		editor.list.Select(1)
+		editor.toggleSelected()
+		if allowed, explicit := editor.resolve("s", "read"); !allowed || explicit {
+			t.Fatal("expected inherited allow after clearing the deny")
+		}
+		result := editor.submitResult()().(ToolPermissionsResult)
+		if len(result.Deletions) != 1 || result.Deletions[0] != "s:read" || len(result.Changes) != 0 {
+			t.Fatalf("expected one deletion: %+v", result)
+		}
 	}
 }

@@ -1766,3 +1766,32 @@ func TestRegistryNavLink(t *testing.T) {
 		t.Error("missing Registry nav link")
 	}
 }
+
+func TestNamespaceDetailFirstMatch(t *testing.T) {
+	srv := newTestServer(t)
+	if err := srv.mutateConfig(func(cfg *config.Config) error {
+		return cfg.ReplaceToolPermissions("default", []config.ToolPermission{
+			{Server: "test-stdio", ToolName: "read", Enabled: false},
+			{Server: "test-stdio", ToolName: "read", Enabled: true},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	render := func() string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(rec, newRequest("GET", "/namespaces/default", nil))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, "Tool Permissions (1 configured)") {
+			t.Fatalf("expected a single configured rule: %d, %s", rec.Code, body)
+		}
+		return body
+	}
+	if body := render(); !strings.Contains(body, "perm-deny") || strings.Contains(body, "perm-allow") {
+		t.Fatal("fallback table should show the first deny")
+	}
+	srv.status.handleEvent(events.NewToolsUpdatedEvent("test-stdio", []events.McpTool{{Name: "read"}}))
+	if body := render(); !strings.Contains(body, `title="Allow"`) || strings.Contains(body, `title="Deny"`) {
+		t.Fatal("live editor should offer to allow the denied tool")
+	}
+}

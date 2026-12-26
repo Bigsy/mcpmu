@@ -1319,6 +1319,9 @@ func TestModel_ServerDefaults_AffectsTokenCounts(t *testing.T) {
 	srv1Tokens := serverTokens["srv1"]
 	// srv2: all tools should be counted (namespace allows by default, no server override)
 	srv2Tokens := serverTokens["srv2"]
+	if total, cached := m.getNamespaceTokenCount("test-ns"); !cached || total != srv1Tokens+srv2Tokens {
+		t.Fatalf("namespace tokens = %d, cached=%t, want sum of per-server totals", total, cached)
+	}
 
 	// srv1 should have fewer tokens than srv2 proportionally
 	// (1 tool vs 2 tools, with srv1 having 3 tools total but 2 denied)

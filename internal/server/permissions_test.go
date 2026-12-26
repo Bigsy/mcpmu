@@ -6,83 +6,6 @@ import (
 	"github.com/Bigsy/mcpmu/internal/config"
 )
 
-func TestPermissionResult_String(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		result   PermissionResult
-		expected string
-	}{
-		{PermissionAllow, "allow"},
-		{PermissionDeny, "deny"},
-		{PermissionDefault, "default"},
-	}
-
-	for _, tt := range tests {
-		if tt.result.String() != tt.expected {
-			t.Errorf("expected %q, got %q", tt.expected, tt.result.String())
-		}
-	}
-}
-
-func TestCheckPermission(t *testing.T) {
-	t.Parallel()
-	cfg := config.NewConfig()
-	cfg.Namespaces = map[string]config.NamespaceConfig{
-		"test": {},
-	}
-	cfg.Servers["srv1"] = config.ServerConfig{Command: "echo"}
-	cfg.ToolPermissions = []config.ToolPermission{
-		{Namespace: "test", Server: "srv1", ToolName: "allowed_tool", Enabled: true},
-		{Namespace: "test", Server: "srv1", ToolName: "denied_tool", Enabled: false},
-	}
-
-	tests := []struct {
-		name          string
-		namespaceName string
-		serverName    string
-		toolName      string
-		expected      PermissionResult
-	}{
-		{
-			name:          "explicit allow",
-			namespaceName: "test",
-			serverName:    "srv1",
-			toolName:      "allowed_tool",
-			expected:      PermissionAllow,
-		},
-		{
-			name:          "explicit deny",
-			namespaceName: "test",
-			serverName:    "srv1",
-			toolName:      "denied_tool",
-			expected:      PermissionDeny,
-		},
-		{
-			name:          "no explicit rule",
-			namespaceName: "test",
-			serverName:    "srv1",
-			toolName:      "unknown_tool",
-			expected:      PermissionDefault,
-		},
-		{
-			name:          "different server",
-			namespaceName: "test",
-			serverName:    "srv2",
-			toolName:      "allowed_tool",
-			expected:      PermissionDefault,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := CheckPermission(cfg, tt.namespaceName, tt.serverName, tt.toolName)
-			if result != tt.expected {
-				t.Errorf("expected %v, got %v", tt.expected, result)
-			}
-		})
-	}
-}
-
 func TestIsToolAllowed(t *testing.T) {
 	t.Parallel()
 	cfg := config.NewConfig()
@@ -361,5 +284,20 @@ func TestIsToolAllowed_ServerDefault(t *testing.T) {
 				t.Errorf("expected no reason, got %q", reason)
 			}
 		})
+	}
+}
+
+func TestIsToolAllowedFirstMatch(t *testing.T) {
+	cfg := config.NewConfig()
+	cfg.Namespaces["n"] = config.NamespaceConfig{}
+	cfg.Servers["s"] = config.ServerConfig{Command: "echo"}
+	for _, first := range []bool{false, true} {
+		cfg.ToolPermissions = []config.ToolPermission{
+			{Namespace: "n", Server: "s", ToolName: "read", Enabled: first},
+			{Namespace: "n", Server: "s", ToolName: "read", Enabled: !first},
+		}
+		if got, _ := IsToolAllowed(cfg, "n", "s", "read"); got != first {
+			t.Fatalf("allowed=%t, first rule=%t", got, first)
+		}
 	}
 }

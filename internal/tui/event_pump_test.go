@@ -80,7 +80,7 @@ func TestEventPump_ReArmedWithEveryModalOpen(t *testing.T) {
 		{"serverForm", func(m *Model) { _ = m.serverForm.ShowAdd() }},
 		{"namespaceForm", func(m *Model) { _ = m.namespaceForm.ShowAdd() }},
 		{"serverPicker", func(m *Model) { m.serverPicker.Show(nil, nil) }},
-		{"toolPerms", func(m *Model) { m.toolPerms.Show("ns", nil, nil, nil, false, nil, nil) }},
+		{"toolPerms", func(m *Model) { m.toolPerms.Show("ns", nil, m.cfg) }},
 		{"toolDenyEditor", func(m *Model) { m.toolDenyEditor.Show("srv", nil, nil) }},
 		{"addMethod", func(m *Model) { m.addMethod.Show() }},
 		{"registryBrowser", func(m *Model) { m.registryBrowser.Show() }},

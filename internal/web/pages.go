@@ -112,7 +112,6 @@ type serverDetailData struct {
 	Config     config.ServerConfig
 	Status     events.ServerStatus
 	Tools      []toolDisplay
-	DeniedMap  map[string]bool
 	Uptime     time.Duration
 	Namespaces []string
 	Cached     bool
@@ -124,6 +123,8 @@ type toolDisplay struct {
 	Name        string
 	Description string
 	Denied      bool
+	Explicit    bool
+	Allowed     bool
 	TokenCount  int
 }
 
@@ -142,12 +143,6 @@ func (s *Server) handleServerDetailPage(w http.ResponseWriter, r *http.Request) 
 		ConfigPath: s.configPathDisplay(),
 		Name:       name,
 		Config:     srv,
-		DeniedMap:  make(map[string]bool),
-	}
-
-	// Build denied tools map
-	for _, t := range srv.DeniedTools {
-		data.DeniedMap[t] = true
 	}
 
 	// Get status
@@ -158,28 +153,7 @@ func (s *Server) handleServerDetailPage(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Get tools — prefer live, fall back to cache
-	if liveTools, ok := s.status.Tools(name); ok && len(liveTools) > 0 {
-		for _, t := range liveTools {
-			data.Tools = append(data.Tools, toolDisplay{
-				Name:        t.Name,
-				Description: t.Description,
-				Denied:      data.DeniedMap[t.Name],
-			})
-		}
-	} else if s.toolCache != nil {
-		if cached, ok := s.toolCache.Get(name); ok {
-			data.Cached = true
-			for _, t := range cached {
-				data.Tools = append(data.Tools, toolDisplay{
-					Name:        t.Name,
-					Description: t.Description,
-					Denied:      data.DeniedMap[t.Name],
-					TokenCount:  t.TokenCount,
-				})
-			}
-		}
-	}
+	data.Tools, data.Cached = s.displayTools(name, srv)
 
 	// Check OAuth login status for HTTP servers.
 	// Check both the live handle (if running) and the credential store (if stopped).
@@ -210,6 +184,26 @@ func (s *Server) handleServerDetailPage(w http.ResponseWriter, r *http.Request) 
 	s.render(w, "server_detail.html", data)
 }
 
+// displayTools prefers live discovery and falls back to the shared cache.
+func (s *Server) displayTools(name string, srv config.ServerConfig) ([]toolDisplay, bool) {
+	var tools []toolDisplay
+	if live, ok := s.status.Tools(name); ok && len(live) > 0 {
+		for _, t := range live {
+			tools = append(tools, toolDisplay{Name: t.Name, Description: t.Description, Denied: srv.IsToolDenied(t.Name)})
+		}
+		return tools, false
+	}
+	if s.toolCache != nil {
+		if cached, ok := s.toolCache.Get(name); ok {
+			for _, t := range cached {
+				tools = append(tools, toolDisplay{Name: t.Name, Description: t.Description, Denied: srv.IsToolDenied(t.Name), TokenCount: t.TokenCount})
+			}
+			return tools, true
+		}
+	}
+	return nil, false
+}
+
 // namespacesPageData is the template data for the namespaces list page.
 type namespacesPageData struct {
 	Page             string
@@ -236,7 +230,7 @@ func (s *Server) handleNamespacesPage(w http.ResponseWriter, r *http.Request) {
 	var totalAssigned int
 
 	for _, entry := range entries {
-		perms := cfg.GetToolPermissionsForNamespace(entry.Name)
+		perms := cfg.NamespaceRules(entry.Name)
 		row := namespaceRow{
 			Name:        entry.Name,
 			Config:      entry.Config,
@@ -262,26 +256,21 @@ func (s *Server) handleNamespacesPage(w http.ResponseWriter, r *http.Request) {
 
 // namespaceDetailData is the template data for the namespace detail page.
 type namespaceDetailData struct {
-	Page             string
-	ConfigPath       string
-	Name             string
-	Config           config.NamespaceConfig
-	IsDefault        bool
-	DefaultNamespace string
-	Servers          []serverRow
-	Permissions      []config.ToolPermission
-	// ServerTools maps server name → list of tools (live or cached) for the permissions editor.
-	ServerTools map[string][]toolDisplay
-	// PermMap maps "server:tool" → enabled for quick lookup in templates.
-	PermMap map[string]bool
-	// PermSet tracks which "server:tool" keys have an explicit permission set.
-	PermSet map[string]bool
-	// EffectiveDefaults maps server name → effective deny default (true=deny).
-	// Resolves: ServerDefaults[server] → namespace DenyByDefault.
-	EffectiveDefaults map[string]bool
-	// DeniedToolSet maps "server:tool" → true for server-level denied tools.
-	// Used by the fallback permissions table when no tools are discovered.
-	DeniedToolSet map[string]bool
+	Page              string
+	ConfigPath        string
+	Name              string
+	Config            config.NamespaceConfig
+	IsDefault         bool
+	DefaultNamespace  string
+	Servers           []serverRow
+	Permissions       []namespaceRule
+	ServerTools       map[string][]toolDisplay
+	EffectiveDefaults map[string]bool // true means deny
+}
+
+type namespaceRule struct {
+	config.ToolPermission
+	GloballyDenied bool
 }
 
 func (s *Server) handleNamespaceDetailPage(w http.ResponseWriter, r *http.Request) {
@@ -296,79 +285,6 @@ func (s *Server) handleNamespaceDetailPage(w http.ResponseWriter, r *http.Reques
 
 	statuses := s.status.All()
 
-	var servers []serverRow
-	for _, sid := range ns.ServerIDs {
-		srv, ok := cfg.GetServer(sid)
-		if !ok {
-			continue
-		}
-		servers = append(servers, s.buildServerRow(sid, srv, statuses))
-	}
-
-	perms := cfg.GetToolPermissionsForNamespace(name)
-
-	// Build permission lookup maps
-	permMap := make(map[string]bool, len(perms))
-	permSet := make(map[string]bool, len(perms))
-	for _, p := range perms {
-		key := p.Server + ":" + p.ToolName
-		permMap[key] = p.Enabled
-		permSet[key] = true
-	}
-
-	// Build tools per server for the permissions editor
-	serverTools := make(map[string][]toolDisplay)
-	for _, sid := range ns.ServerIDs {
-		srv, _ := cfg.GetServer(sid)
-		var tools []toolDisplay
-		// Prefer live tools from status tracker
-		if liveTools, ok := s.status.Tools(sid); ok && len(liveTools) > 0 {
-			for _, t := range liveTools {
-				tools = append(tools, toolDisplay{
-					Name:        t.Name,
-					Description: t.Description,
-					Denied:      srv.IsToolDenied(t.Name),
-				})
-			}
-		} else if s.toolCache != nil {
-			// Fall back to cached tools
-			if cached, ok := s.toolCache.Get(sid); ok {
-				for _, t := range cached {
-					tools = append(tools, toolDisplay{
-						Name:        t.Name,
-						Description: t.Description,
-						TokenCount:  t.TokenCount,
-						Denied:      srv.IsToolDenied(t.Name),
-					})
-				}
-			}
-		}
-		if len(tools) > 0 {
-			serverTools[sid] = tools
-		}
-	}
-
-	// Compute effective defaults per server:
-	// ServerDefaults[server] → namespace DenyByDefault
-	effectiveDefaults := make(map[string]bool, len(ns.ServerIDs))
-	for _, sid := range ns.ServerIDs {
-		if serverDeny, found := ns.ServerDefaults[sid]; found {
-			effectiveDefaults[sid] = serverDeny
-		} else {
-			effectiveDefaults[sid] = ns.DenyByDefault
-		}
-	}
-
-	// Build server-level denied tool set for fallback permissions table
-	deniedToolSet := make(map[string]bool)
-	for _, sid := range ns.ServerIDs {
-		if srv, ok := cfg.GetServer(sid); ok {
-			for _, t := range srv.DeniedTools {
-				deniedToolSet[sid+":"+t] = true
-			}
-		}
-	}
-
 	data := namespaceDetailData{
 		Page:              "namespaces",
 		ConfigPath:        s.configPathDisplay(),
@@ -376,13 +292,32 @@ func (s *Server) handleNamespaceDetailPage(w http.ResponseWriter, r *http.Reques
 		Config:            ns,
 		IsDefault:         name == cfg.DefaultNamespace,
 		DefaultNamespace:  cfg.DefaultNamespace,
-		Servers:           servers,
-		Permissions:       perms,
-		ServerTools:       serverTools,
-		PermMap:           permMap,
-		PermSet:           permSet,
-		EffectiveDefaults: effectiveDefaults,
-		DeniedToolSet:     deniedToolSet,
+		ServerTools:       make(map[string][]toolDisplay),
+		EffectiveDefaults: make(map[string]bool),
+	}
+	explicit := make(map[[2]string]bool)
+	for _, p := range cfg.NamespaceRules(name) {
+		explicit[[2]string{p.Server, p.ToolName}] = p.Enabled
+		data.Permissions = append(data.Permissions, namespaceRule{p, cfg.Servers[p.Server].IsToolDenied(p.ToolName)})
+	}
+	for _, sid := range ns.ServerIDs {
+		srv, ok := cfg.GetServer(sid)
+		if !ok {
+			continue
+		}
+		data.Servers = append(data.Servers, s.buildServerRow(sid, srv, statuses))
+		allowed, _ := ns.ResolveTool(sid, config.ToolRule{})
+		data.EffectiveDefaults[sid] = !allowed
+		tools, _ := s.displayTools(sid, srv)
+		for i := range tools {
+			t := &tools[i]
+			enabled, found := explicit[[2]string{sid, t.Name}]
+			t.Explicit = found
+			t.Allowed, _ = ns.ResolveTool(sid, config.ToolRule{GloballyDenied: t.Denied, Enabled: enabled, Explicit: found})
+		}
+		if len(tools) > 0 {
+			data.ServerTools[sid] = tools
+		}
 	}
 
 	s.render(w, "namespace_detail.html", data)

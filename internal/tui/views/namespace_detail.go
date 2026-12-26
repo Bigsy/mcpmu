@@ -17,8 +17,7 @@ type NamespaceDetailModel struct {
 	namespaceName string // Namespace name (map key)
 	namespace     *config.NamespaceConfig
 	isDefault     bool
-	// All servers for assignment display
-	allServers []config.ServerEntry
+	servers       map[string]config.ServerConfig
 	// Tool permissions for this namespace
 	permissions  []config.ToolPermission
 	serverTokens map[string]int // serverID -> enabled token count
@@ -41,12 +40,13 @@ func NewNamespaceDetail(th theme.Theme) NamespaceDetailModel {
 }
 
 // SetNamespace sets the namespace to display.
-func (m *NamespaceDetailModel) SetNamespace(name string, ns *config.NamespaceConfig, isDefault bool, allServers []config.ServerEntry, permissions []config.ToolPermission, serverTokens map[string]int) {
+func (m *NamespaceDetailModel) SetNamespace(name string, cfg *config.Config, serverTokens map[string]int) {
+	ns := cfg.Namespaces[name]
 	m.namespaceName = name
-	m.namespace = ns
-	m.isDefault = isDefault
-	m.allServers = allServers
-	m.permissions = permissions
+	m.namespace = &ns
+	m.isDefault = name == cfg.DefaultNamespace
+	m.servers = cfg.Servers
+	m.permissions = cfg.NamespaceRules(name)
 	m.serverTokens = serverTokens
 	m.totalTokens = 0
 	for _, n := range serverTokens {
@@ -178,15 +178,7 @@ func (m *NamespaceDetailModel) updateContent() {
 	content.WriteString("\n")
 
 	if len(m.permissions) == 0 {
-		if m.namespace.DenyByDefault {
-			content.WriteString(m.theme.Warn.Render("  No tools explicitly allowed"))
-			content.WriteString("\n")
-			content.WriteString(m.theme.Faint.Render("  All tools will be blocked. Press 'p' to configure permissions."))
-		} else {
-			content.WriteString(m.theme.Faint.Render("  No explicit permissions set"))
-			content.WriteString("\n")
-			content.WriteString(m.theme.Faint.Render("  All tools allowed by default. Press 'p' to configure permissions."))
-		}
+		content.WriteString(m.theme.Faint.Render("  No explicit permissions set. Press 'p' to configure permissions."))
 		content.WriteString("\n")
 	} else {
 		permBox := lipgloss.NewStyle().
@@ -213,7 +205,9 @@ func (m *NamespaceDetailModel) updateContent() {
 			permsContent.WriteString("\n")
 
 			for _, perm := range perms {
-				if perm.Enabled {
+				if m.servers[serverName].IsToolDenied(perm.ToolName) {
+					permsContent.WriteString(m.theme.Danger.Render("  [X] " + perm.ToolName + " (server denied)"))
+				} else if perm.Enabled {
 					permsContent.WriteString("  ")
 					permsContent.WriteString(m.theme.Success.Render("[+] "))
 					permsContent.WriteString(m.theme.Primary.Render(perm.ToolName))

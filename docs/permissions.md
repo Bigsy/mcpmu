@@ -22,6 +22,12 @@ Rules are evaluated from highest to lowest priority:
 An explicit namespace allow cannot override a server global deny. Remove the
 global deny before the tool can be used again.
 
+If a config contains multiple entries for the same namespace, server and tool,
+the first entry determines the explicit rule. The CLI and both editors show
+that entry once. Setting a rule updates the first entry. Clearing it removes
+every matching entry so the inherited policy applies. Reading a config or
+replacing the full permission list preserves the supplied order and duplicates.
+
 ## Common patterns
 
 ### Globally block dangerous operations

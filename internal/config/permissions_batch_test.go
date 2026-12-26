@@ -102,3 +102,25 @@ func TestReplacePermissionsPreservesDuplicates(t *testing.T) {
 		t.Fatal("failed replacement changed permissions")
 	}
 }
+
+func TestNamespaceRulesFirstMatchAndClear(t *testing.T) {
+	cfg := permissionBatchConfig()
+	cfg.ToolPermissions = append(cfg.ToolPermissions,
+		ToolPermission{Namespace: "n", Server: "s", ToolName: "edit", Enabled: true},
+		ToolPermission{Namespace: "other", Server: "s", ToolName: "edit", Enabled: true},
+	)
+	before := slices.Clone(cfg.ToolPermissions)
+	rules := cfg.NamespaceRules("n")
+	if !slices.Equal(rules, before[:2]) || !slices.Equal(cfg.ToolPermissions, before) {
+		t.Fatalf("first-match view changed rules: %+v", rules)
+	}
+	if err := cfg.ApplyPermissionChanges("n", []PermissionChange{{Server: "s", Tool: "edit", Remove: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.GetToolPermission("n", "s", "edit"); ok {
+		t.Fatal("clearing a rule exposed a duplicate")
+	}
+	if allowed, ok := cfg.GetToolPermission("other", "s", "edit"); !ok || !allowed {
+		t.Fatal("clearing affected a different namespace")
+	}
+}

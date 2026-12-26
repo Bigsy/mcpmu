@@ -192,6 +192,8 @@ recipes, the full resolution model, and the interaction with compression.
 
 `mcpmu permission list work` shows the configured and effective permissions
 for each explicit rule. If a global deny overrides an allow, the table explains why.
+If an imported config repeats a rule for the same namespace, server and tool,
+the first entry wins. Clearing that rule removes all its duplicates.
 
 Permission edits submitted together in the TUI save as one batch. If a referenced
 server or namespace was removed while the editor was open, the save fails and
@@ -335,8 +337,10 @@ make check
 make test-integration
 ```
 
-Local linting and CI use [golangci-lint v2.12.2](https://github.com/golangci/golangci-lint/releases/tag/v2.12.2),
-built with Go 1.26. Run `make check` and `make test-integration` sequentially:
-a legacy OAuth callback fixture uses a fixed port. Self-contained reload and
-diagnostic smoke coverage: `./scripts/smoke.sh smoke_selective_reload`.
+`make lint` runs the [CI linter version](.github/workflows/test.yml) through
+`go run` with Go 1.26.2. The first run downloads the toolchain and linter
+dependencies if they're missing from the Go cache. No global install is required.
+Run `make check` and `make test-integration` sequentially because a legacy OAuth
+callback fixture uses a fixed port. Run `./scripts/smoke.sh smoke_selective_reload`
+for a self-contained reload and diagnostics check.
 Performance fixtures and measured baselines are in [docs/performance.md](docs/performance.md).

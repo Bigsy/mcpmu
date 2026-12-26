@@ -883,7 +883,12 @@ Tool access follows a four-tier resolution. The server-level global deny applies
 
 A namespace-level explicit allow **cannot** override a server global deny. To re-enable a globally denied tool, remove it from `deniedTools` via `server allow-tool`.
 
-This enables defense-in-depth: globally deny dangerous tools at the server level, then use namespace permissions for fine-grained control over the rest.
+`config.NamespaceConfig.ResolveTool` applies the precedence rules for the
+runtime, CLI and editors. `server.IsToolAllowed` looks up a single tool.
+For lists and editors, `Config.NamespaceRules` selects the first entry for
+each server and tool in config order, matching `GetToolPermission`. The TUI
+applies the same resolver to pending edits. Full-list replacements retain
+duplicates, while clearing an override removes all entries for that key.
 
 ## Tool Namespacing
 

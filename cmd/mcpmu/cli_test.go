@@ -1759,3 +1759,34 @@ func TestCLI_Permission_GlobalDenyOverridesAllow(t *testing.T) {
 	run("server", "allow-tool", "files", "delete")
 	check("allow", false)
 }
+
+func TestCLI_Permission_FirstMatch(t *testing.T) {
+	t.Parallel()
+	path := setupTestConfig(t)
+	cfg := config.NewConfig()
+	cfg.Servers["s"] = config.ServerConfig{Command: "echo"}
+	cfg.Namespaces["n"] = config.NamespaceConfig{ServerIDs: []string{"s"}}
+	cfg.ToolPermissions = []config.ToolPermission{
+		{Namespace: "n", Server: "s", ToolName: "read", Enabled: false},
+		{Namespace: "n", Server: "s", ToolName: "read", Enabled: true},
+	}
+	if err := config.SaveTo(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := runCLI(testBinary, path, "permission", "list", "n", "--json")
+	if err != nil {
+		t.Fatalf("list: %v, %s", err, stderr)
+	}
+	var result struct{ Permissions []permissionView }
+	if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Permissions) != 1 ||
+		result.Permissions[0].Permission != "deny" || result.Permissions[0].EffectivePermission != "deny" {
+		t.Fatalf("expected only the first deny: %s, %v", out, err)
+	}
+	if _, stderr, err := runCLI(testBinary, path, "permission", "unset", "n", "s", "read"); err != nil {
+		t.Fatalf("unset: %v, %s", err, stderr)
+	}
+	updated, err := config.LoadFrom(path)
+	if err != nil || len(updated.ToolPermissions) != 0 {
+		t.Fatalf("unset left shadowed rules: %v, %v", updated, err)
+	}
+}

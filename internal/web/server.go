@@ -257,10 +257,6 @@ func parseTemplates(authEnabled bool) (map[string]*template.Template, error) {
 		"canStart": func(s events.RuntimeState) bool {
 			return s == events.StateIdle || s == events.StateStopped || s == events.StateError || s == events.StateCrashed
 		},
-		"permKey": func(server, tool string) string { return server + ":" + tool },
-		"mapGet": func(m map[string]bool, key string) bool {
-			return m[key]
-		},
 		"mapHas": func(m map[string]bool, key string) bool {
 			_, ok := m[key]
 			return ok

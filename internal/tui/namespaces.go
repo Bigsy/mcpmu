@@ -23,9 +23,7 @@ func (m *Model) handleNamespaceListKey(msg tea.KeyMsg) (handled bool, model tea.
 		if item := m.namespaceList.SelectedItem(); item != nil {
 			m.currentView = ViewDetail
 			m.detailNamespaceID = item.Name
-			permissions := m.cfg.GetToolPermissionsForNamespace(item.Name)
-			serverTokens := m.getServerTokensForNamespace(item.Name)
-			m.namespaceDetail.SetNamespace(item.Name, &item.Config, item.IsDefault, m.cfg.ServerEntries(), permissions, serverTokens)
+			m.refreshNamespaceDetail()
 		}
 		return true, m, nil
 
@@ -107,9 +105,7 @@ func (m *Model) handleNamespaceDetailKey(msg tea.KeyMsg) (handled bool, model te
 			log.Printf("Failed to save config: %v", err)
 			return true, m, m.toast.ShowError(fmt.Sprintf("Failed to save: %v", err))
 		}
-		permissions := m.cfg.GetToolPermissionsForNamespace(m.detailNamespaceID)
-		serverTokens := m.getServerTokensForNamespace(m.detailNamespaceID)
-		m.namespaceDetail.SetNamespace(m.detailNamespaceID, &ns, true, m.cfg.ServerEntries(), permissions, serverTokens)
+		m.refreshNamespaceDetail()
 		m.refreshNamespaceList()
 		return true, m, m.toast.ShowSuccess(fmt.Sprintf("Namespace \"%s\" set as default", m.detailNamespaceID))
 
@@ -177,7 +173,7 @@ func (m *Model) startToolPermissionEditor(nsName string, ns *config.NamespaceCon
 
 	// If all running servers already have tools, show editor immediately
 	if len(serversToStart) == 0 && len(serverTools) > 0 {
-		m.toolPerms.Show(nsName, serverTools, m.cfg.ServerEntries(), m.cfg.ToolPermissions, ns.DenyByDefault, ns.ServerDefaults, buildGlobalDenied(m.cfg))
+		m.toolPerms.Show(nsName, serverTools, m.cfg)
 		return true, m, nil
 	}
 
@@ -270,30 +266,9 @@ func (m *Model) finishPermissionDiscovery() {
 	}
 
 	// Transition to editing mode
-	m.toolPerms.FinishDiscovery(
-		serverTools,
-		m.cfg.ServerEntries(),
-		m.cfg.ToolPermissions,
-		ns.DenyByDefault,
-		ns.ServerDefaults,
-		buildGlobalDenied(m.cfg),
-	)
+	m.toolPerms.FinishDiscovery(serverTools, m.cfg)
 	m.permDiscoveryServers = nil
 	m.permDiscoveryExpected = 0
-}
-
-// buildGlobalDenied builds a map of serverName -> denied tool names from the config.
-func buildGlobalDenied(cfg *config.Config) map[string][]string {
-	result := make(map[string][]string)
-	for name, srv := range cfg.Servers {
-		if len(srv.DeniedTools) > 0 {
-			result[name] = srv.DeniedTools
-		}
-	}
-	if len(result) == 0 {
-		return nil
-	}
-	return result
 }
 
 func (m Model) handleNamespaceFormResult(result views.NamespaceFormResult) (tea.Model, tea.Cmd) {
@@ -328,11 +303,7 @@ func (m Model) handleNamespaceFormResult(result views.NamespaceFormResult) (tea.
 
 	// Update detail view if we're editing the currently displayed namespace
 	if result.IsEdit && m.currentView == ViewDetail && m.detailNamespaceID == result.Name {
-		if ns, ok := m.cfg.GetNamespace(result.Name); ok {
-			permissions := m.cfg.GetToolPermissionsForNamespace(result.Name)
-			serverTokens := m.getServerTokensForNamespace(result.Name)
-			m.namespaceDetail.SetNamespace(result.Name, &ns, result.Name == m.cfg.DefaultNamespace, m.cfg.ServerEntries(), permissions, serverTokens)
-		}
+		m.refreshNamespaceDetail()
 	}
 
 	if result.IsEdit {
@@ -360,15 +331,7 @@ func (m Model) handleServerPickerResult(result views.ServerPickerResult) (tea.Mo
 		log.Printf("Failed to save config: %v", err)
 		return m, m.toast.ShowError(fmt.Sprintf("Failed to save: %v", err))
 	}
-	ns, ok := m.cfg.GetNamespace(m.detailNamespaceID)
-	if !ok {
-		return m, nil
-	}
-
-	// Refresh detail view
-	permissions := m.cfg.GetToolPermissionsForNamespace(m.detailNamespaceID)
-	serverTokens := m.getServerTokensForNamespace(m.detailNamespaceID)
-	m.namespaceDetail.SetNamespace(m.detailNamespaceID, &ns, m.detailNamespaceID == m.cfg.DefaultNamespace, m.cfg.ServerEntries(), permissions, serverTokens)
+	m.refreshNamespaceDetail()
 	m.refreshNamespaceList()
 	m.refreshServerList() // Update server list badges
 
@@ -399,11 +362,7 @@ func (m Model) handleToolPermissionsResult(result views.ToolPermissionsResult) (
 	}
 
 	// Refresh detail view
-	if ns, ok := m.cfg.GetNamespace(m.detailNamespaceID); ok {
-		permissions := m.cfg.GetToolPermissionsForNamespace(m.detailNamespaceID)
-		serverTokens := m.getServerTokensForNamespace(m.detailNamespaceID)
-		m.namespaceDetail.SetNamespace(m.detailNamespaceID, &ns, m.detailNamespaceID == m.cfg.DefaultNamespace, m.cfg.ServerEntries(), permissions, serverTokens)
-	}
+	m.refreshNamespaceDetail()
 	m.refreshNamespaceList()
 
 	return m, m.toast.ShowSuccess("Tool permissions updated")
@@ -427,34 +386,11 @@ func (m *Model) refreshNamespaceList() {
 
 // getNamespaceTokenCount calculates total tokens for enabled tools in a namespace.
 func (m *Model) getNamespaceTokenCount(nsName string) (total int, hasAnyCache bool) {
-	if m.toolCache == nil {
-		return 0, false
+	counts := m.getServerTokensForNamespace(nsName)
+	for _, count := range counts {
+		total += count
 	}
-	ns, ok := m.cfg.GetNamespace(nsName)
-	if !ok {
-		return 0, false
-	}
-
-	for _, serverID := range ns.ServerIDs {
-		srv, ok := m.cfg.GetServer(serverID)
-		if !ok || !srv.IsEnabled() {
-			continue
-		}
-
-		cachedTools, ok := m.toolCache.Get(serverID)
-		if !ok {
-			continue
-		}
-		hasAnyCache = true
-
-		for _, tool := range cachedTools {
-			allowed, _ := server.IsToolAllowed(m.cfg, nsName, serverID, tool.Name)
-			if allowed {
-				total += tool.TokenCount
-			}
-		}
-	}
-	return total, hasAnyCache
+	return total, len(counts) > 0
 }
 
 // getServerTokensForNamespace returns per-server token counts for enabled tools.
@@ -493,20 +429,14 @@ func (m *Model) refreshNamespaceDetailIfShowing() {
 	if m.activeTab != TabNamespaces || m.currentView != ViewDetail || m.detailNamespaceID == "" {
 		return
 	}
-	ns, ok := m.cfg.GetNamespace(m.detailNamespaceID)
-	if !ok {
-		return
+	m.refreshNamespaceDetail()
+}
+
+func (m *Model) refreshNamespaceDetail() {
+	name := m.detailNamespaceID
+	if _, ok := m.cfg.GetNamespace(name); ok {
+		m.namespaceDetail.SetNamespace(name, m.cfg, m.getServerTokensForNamespace(name))
 	}
-	serverTokens := m.getServerTokensForNamespace(m.detailNamespaceID)
-	permissions := m.cfg.GetToolPermissionsForNamespace(m.detailNamespaceID)
-	m.namespaceDetail.SetNamespace(
-		m.detailNamespaceID,
-		&ns,
-		m.detailNamespaceID == m.cfg.DefaultNamespace,
-		m.cfg.ServerEntries(),
-		permissions,
-		serverTokens,
-	)
 }
 
 // Parse all UI keys before applying any edits; tools may themselves contain colons.

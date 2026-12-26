@@ -818,25 +818,6 @@ func TestStreamableHTTPTransport_CloseWhileSendInFlight_NoPanic(t *testing.T) {
 	}
 }
 
-func TestValidateBearerTokenEnvVar(t *testing.T) {
-	t.Setenv("MCP_STUDIO_TEST_BEARER", "token123")
-
-	got, err := ValidateBearerTokenEnvVar("MCP_STUDIO_TEST_BEARER")
-	if err != nil {
-		t.Fatalf("ValidateBearerTokenEnvVar returned error: %v", err)
-	}
-	if got != "token123" {
-		t.Errorf("token: got %q, want %q", got, "token123")
-	}
-
-	if _, err := ValidateBearerTokenEnvVar("MCP_STUDIO_NOT_SET"); err == nil {
-		t.Fatal("expected error for unset env var")
-	}
-	if _, err := ValidateBearerTokenEnvVar("1INVALID"); err == nil {
-		t.Fatal("expected error for invalid env var name")
-	}
-}
-
 // LegacySSEMockServer simulates a legacy HTTP+SSE MCP server (like Atlassian)
 // that sends session ID via endpoint event and requires it as a query parameter.
 type LegacySSEMockServer struct {

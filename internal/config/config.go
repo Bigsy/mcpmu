@@ -515,13 +515,11 @@ func (c *Config) SetToolPermission(namespaceName, serverName, toolName string, e
 
 // UnsetToolPermission removes a permission for a tool, reverting to namespace default.
 func (c *Config) UnsetToolPermission(namespaceName, serverName, toolName string) error {
-	for i, tp := range c.ToolPermissions {
-		if tp.Namespace == namespaceName && tp.Server == serverName && tp.ToolName == toolName {
-			c.ToolPermissions = append(c.ToolPermissions[:i], c.ToolPermissions[i+1:]...)
-			return nil
-		}
-	}
-	return nil // Not found is not an error
+	// Clearing an override must not reveal a shadowed duplicate.
+	c.ToolPermissions = slices.DeleteFunc(c.ToolPermissions, func(tp ToolPermission) bool {
+		return tp.Namespace == namespaceName && tp.Server == serverName && tp.ToolName == toolName
+	})
+	return nil
 }
 
 // GetToolPermission returns the explicit permission for a tool, if any.

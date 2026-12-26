@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
+	"maps"
 	"strings"
 
 	"github.com/Bigsy/mcpmu/internal/config"
@@ -42,7 +42,6 @@ type toolPermItem struct {
 	// "enable safe" action so it follows readOnlyHint rather than guessing
 	// from the tool's name. Nil when the server declared none.
 	annotations json.RawMessage
-	enabled     bool
 	isHeader    bool // True for server headers
 }
 
@@ -57,7 +56,7 @@ func (i toolPermItem) FilterValue() string { return i.toolName }
 
 // ToolPermissionsModel is a modal for editing tool permissions.
 type ToolPermissionsModel struct {
-	theme       theme.Theme
+	toolPermDelegate
 	visible     bool
 	list        list.Model
 	width       int
@@ -66,15 +65,6 @@ type ToolPermissionsModel struct {
 
 	// Original permissions for detecting changes
 	originalPerms map[string]bool // "serverID:toolName" -> enabled
-	currentPerms  map[string]bool
-
-	// If true, unconfigured tools default to denied
-	denyByDefault  bool
-	serverDefaults map[string]bool // per-server deny-default overrides
-
-	// Server-level global deny (serverName -> denied tool names)
-	globalDenied map[string][]string
-
 	// Filter
 	filterInput   textinput.Model
 	allItems      []list.Item // full unfiltered list
@@ -93,25 +83,9 @@ type ToolPermissionsModel struct {
 	denyAllKey    key.Binding
 }
 
-// isGloballyDenied returns whether a tool is in the server's global deny list.
-func (m *ToolPermissionsModel) isGloballyDenied(serverID, toolName string) bool {
-	if m.globalDenied == nil {
-		return false
-	}
-	return slices.Contains(m.globalDenied[serverID], toolName)
-}
-
-// defaultAllowed returns whether tools from the given server are allowed by default.
-func (m *ToolPermissionsModel) defaultAllowed(serverID string) bool {
-	if sd, ok := m.serverDefaults[serverID]; ok {
-		return !sd
-	}
-	return !m.denyByDefault
-}
-
 // NewToolPermissions creates a new tool permissions editor.
 func NewToolPermissions(th theme.Theme) ToolPermissionsModel {
-	delegate := newToolPermDelegate(th, make(map[string]bool), false, nil, nil)
+	delegate := toolPermDelegate{theme: th}
 	l := list.New([]list.Item{}, delegate, 0, 0)
 	l.Title = "Tool Permissions"
 	l.SetShowStatusBar(false)
@@ -124,11 +98,10 @@ func NewToolPermissions(th theme.Theme) ToolPermissionsModel {
 	ti.CharLimit = 100
 
 	return ToolPermissionsModel{
-		theme:         th,
-		list:          l,
-		filterInput:   ti,
-		originalPerms: make(map[string]bool),
-		currentPerms:  make(map[string]bool),
+		toolPermDelegate: delegate,
+		list:             l,
+		filterInput:      ti,
+		originalPerms:    make(map[string]bool),
 		escKey: key.NewBinding(
 			key.WithKeys("esc"),
 			key.WithHelp("esc", "cancel"),
@@ -152,76 +125,12 @@ func NewToolPermissions(th theme.Theme) ToolPermissionsModel {
 	}
 }
 
-// Show displays the editor with tools from running servers.
-// serverTools maps serverName -> list of tools
-// permissions are the current explicit permissions
-// globalDenied maps serverName -> list of globally denied tool names
-func (m *ToolPermissionsModel) Show(
-	namespaceName string,
-	serverTools map[string][]events.McpTool,
-	servers []config.ServerEntry,
-	permissions []config.ToolPermission,
-	denyByDefault bool,
-	serverDefaults map[string]bool,
-	globalDenied map[string][]string,
-) {
+// Show opens the editor when all tools are already known.
+func (m *ToolPermissionsModel) Show(namespaceName string, serverTools map[string][]events.McpTool, cfg *config.Config) {
 	m.visible = true
 	m.namespaceID = namespaceName
-	m.denyByDefault = denyByDefault
-	m.serverDefaults = serverDefaults
-	m.globalDenied = globalDenied
-	m.originalPerms = make(map[string]bool)
-	m.currentPerms = make(map[string]bool)
-
-	// Build permission lookup
-	for _, perm := range permissions {
-		if perm.Namespace == namespaceName {
-			key := perm.Server + ":" + perm.ToolName
-			m.originalPerms[key] = perm.Enabled
-			m.currentPerms[key] = perm.Enabled
-		}
-	}
-
-	// Build list items
-	var items []list.Item
-	for serverName, tools := range serverTools {
-		if len(tools) == 0 {
-			continue
-		}
-
-		// Add server header
-		items = append(items, toolPermItem{
-			serverID:   serverName,
-			serverName: serverName,
-			isHeader:   true,
-		})
-
-		// Add tools
-		for _, tool := range tools {
-			key := serverName + ":" + tool.Name
-			enabled, hasExplicit := m.currentPerms[key]
-			if !hasExplicit {
-				enabled = m.defaultAllowed(serverName)
-			}
-
-			items = append(items, toolPermItem{
-				serverID:    serverName,
-				serverName:  serverName,
-				toolName:    tool.Name,
-				description: tool.Description,
-				annotations: tool.Annotations,
-				enabled:     enabled,
-				isHeader:    false,
-			})
-		}
-	}
-
-	m.allItems = items
-	m.filterInput.SetValue("")
-	m.filterInput.Blur()
-	m.filterFocused = false
-	m.list.SetItems(items)
-	m.list.SetDelegate(newToolPermDelegate(m.theme, m.currentPerms, m.denyByDefault, m.serverDefaults, m.globalDenied))
+	m.autoStartedServers = nil
+	m.FinishDiscovery(serverTools, cfg)
 }
 
 // Hide hides the editor.
@@ -270,28 +179,16 @@ func (m *ToolPermissionsModel) ClearAutoStartedServers() {
 }
 
 // FinishDiscovery transitions from discovery to editing mode.
-func (m *ToolPermissionsModel) FinishDiscovery(
-	serverTools map[string][]events.McpTool,
-	servers []config.ServerEntry,
-	permissions []config.ToolPermission,
-	denyByDefault bool,
-	serverDefaults map[string]bool,
-	globalDenied map[string][]string,
-) {
+func (m *ToolPermissionsModel) FinishDiscovery(serverTools map[string][]events.McpTool, cfg *config.Config) {
 	m.discovering = false
 	m.discoveryTimeout = false
-	m.denyByDefault = denyByDefault
-	m.serverDefaults = serverDefaults
-	m.globalDenied = globalDenied
-
-	// Build permission lookup
-	for _, perm := range permissions {
-		if perm.Namespace == m.namespaceID {
-			key := perm.Server + ":" + perm.ToolName
-			m.originalPerms[key] = perm.Enabled
-			m.currentPerms[key] = perm.Enabled
-		}
+	m.namespace = cfg.Namespaces[m.namespaceID]
+	m.servers = cfg.Servers
+	m.originalPerms = make(map[string]bool)
+	for _, perm := range cfg.NamespaceRules(m.namespaceID) {
+		m.originalPerms[perm.Server+":"+perm.ToolName] = perm.Enabled
 	}
+	m.currentPerms = maps.Clone(m.originalPerms)
 
 	// Build list items
 	var items []list.Item
@@ -309,19 +206,12 @@ func (m *ToolPermissionsModel) FinishDiscovery(
 
 		// Add tools
 		for _, tool := range tools {
-			key := serverName + ":" + tool.Name
-			enabled, hasExplicit := m.currentPerms[key]
-			if !hasExplicit {
-				enabled = m.defaultAllowed(serverName)
-			}
-
 			items = append(items, toolPermItem{
 				serverID:    serverName,
 				serverName:  serverName,
 				toolName:    tool.Name,
 				description: tool.Description,
 				annotations: tool.Annotations,
-				enabled:     enabled,
 				isHeader:    false,
 			})
 		}
@@ -332,7 +222,7 @@ func (m *ToolPermissionsModel) FinishDiscovery(
 	m.filterInput.Blur()
 	m.filterFocused = false
 	m.list.SetItems(items)
-	m.list.SetDelegate(newToolPermDelegate(m.theme, m.currentPerms, m.denyByDefault, m.serverDefaults, m.globalDenied))
+	m.list.SetDelegate(m.toolPermDelegate)
 }
 
 // SetSize sets the available size.
@@ -383,25 +273,23 @@ func (m *ToolPermissionsModel) applyFilter() {
 	}
 }
 
-// toggleSelected toggles the permission of the currently selected item.
+// setAllowed stores only overrides that differ from the inherited default.
+func (m *ToolPermissionsModel) setAllowed(ti toolPermItem, allowed bool) {
+	if ti.isHeader || m.isGloballyDenied(ti.serverID, ti.toolName) {
+		return
+	}
+	key := ti.serverID + ":" + ti.toolName
+	if allowed == m.defaultAllowed(ti.serverID) {
+		delete(m.currentPerms, key)
+	} else {
+		m.currentPerms[key] = allowed
+	}
+}
+
 func (m *ToolPermissionsModel) toggleSelected() {
-	if item := m.list.SelectedItem(); item != nil {
-		ti := item.(toolPermItem)
-		if !ti.isHeader && !m.isGloballyDenied(ti.serverID, ti.toolName) {
-			key := ti.serverID + ":" + ti.toolName
-			current, has := m.currentPerms[key]
-			if !has {
-				current = m.defaultAllowed(ti.serverID)
-			}
-			newValue := !current
-			defaultValue := m.defaultAllowed(ti.serverID)
-			if newValue == defaultValue {
-				delete(m.currentPerms, key)
-			} else {
-				m.currentPerms[key] = newValue
-			}
-			m.list.SetDelegate(newToolPermDelegate(m.theme, m.currentPerms, m.denyByDefault, m.serverDefaults, m.globalDenied))
-		}
+	if ti, ok := m.list.SelectedItem().(toolPermItem); ok {
+		current, _ := m.resolve(ti.serverID, ti.toolName)
+		m.setAllowed(ti, !current)
 	}
 }
 
@@ -517,11 +405,9 @@ func (m *ToolPermissionsModel) Update(msg tea.Msg) tea.Cmd {
 		return nil
 	case key.Matches(kmsg, m.enableSafeKey):
 		m.applyBulkEnableSafe()
-		m.list.SetDelegate(newToolPermDelegate(m.theme, m.currentPerms, m.denyByDefault, m.serverDefaults, m.globalDenied))
 		return nil
 	case key.Matches(kmsg, m.denyAllKey):
 		m.applyBulkDenyAll()
-		m.list.SetDelegate(newToolPermDelegate(m.theme, m.currentPerms, m.denyByDefault, m.serverDefaults, m.globalDenied))
 		return nil
 	}
 
@@ -530,66 +416,22 @@ func (m *ToolPermissionsModel) Update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// applyBulkEnableSafe enables all tools classified as safe (read-only).
-// Unknown tools are left unchanged. Unsafe tools are not modified.
-// Globally denied tools are skipped.
+// applyBulkEnableSafe leaves unsafe and unknown tools unchanged.
 func (m *ToolPermissionsModel) applyBulkEnableSafe() {
 	for _, item := range m.allItems {
-		ti, ok := item.(toolPermItem)
-		if !ok || ti.isHeader {
-			continue
-		}
-
-		// Skip globally denied tools
-		if m.isGloballyDenied(ti.serverID, ti.toolName) {
-			continue
-		}
-
-		// Only modify tools classified as safe. Annotations win where the
-		// server supplied them; the name heuristic covers the rest.
-		classification := server.ClassifyToolWithAnnotations(ti.toolName, ti.annotations)
-		if classification != server.ToolSafe {
-			continue
-		}
-
-		key := ti.serverID + ":" + ti.toolName
-		defaultValue := m.defaultAllowed(ti.serverID)
-		if defaultValue {
-			// Default is allow - remove any explicit deny
-			delete(m.currentPerms, key)
-		} else {
-			// Default is deny - explicitly allow
-			m.currentPerms[key] = true
+		ti := item.(toolPermItem)
+		if !ti.isHeader && server.ClassifyToolWithAnnotations(ti.toolName, ti.annotations) == server.ToolSafe {
+			m.setAllowed(ti, true)
 		}
 	}
 }
 
-// applyBulkDenyAll denies all tools. Globally denied tools are skipped.
 func (m *ToolPermissionsModel) applyBulkDenyAll() {
 	for _, item := range m.allItems {
-		ti, ok := item.(toolPermItem)
-		if !ok || ti.isHeader {
-			continue
-		}
-
-		// Skip globally denied tools
-		if m.isGloballyDenied(ti.serverID, ti.toolName) {
-			continue
-		}
-
-		key := ti.serverID + ":" + ti.toolName
-		defaultValue := m.defaultAllowed(ti.serverID)
-		if !defaultValue {
-			// Default is deny - remove any explicit allow
-			delete(m.currentPerms, key)
-		} else {
-			// Default is allow - explicitly deny
-			m.currentPerms[key] = false
-		}
+		m.setAllowed(item.(toolPermItem), false)
 	}
 }
 
-// View renders the editor.
 func (m ToolPermissionsModel) View() string {
 	if !m.visible {
 		return ""
@@ -649,7 +491,7 @@ func (m ToolPermissionsModel) RenderOverlay(base string, width, height int) stri
 		if item := m.list.SelectedItem(); item != nil {
 			if ti, ok := item.(toolPermItem); ok && !ti.isHeader {
 				if m.isGloballyDenied(ti.serverID, ti.toolName) {
-					footer.WriteString(m.theme.Danger.Render("This tool is globally denied on the server — edit via server deny-tool"))
+					footer.WriteString(m.theme.Danger.Render("Global deny. To remove it, use mcpmu server allow-tool."))
 					footer.WriteString("\n")
 				} else {
 					desc := ti.description
@@ -672,7 +514,7 @@ func (m ToolPermissionsModel) RenderOverlay(base string, width, height int) stri
 		// Show per-server policy for selected tool if applicable
 		if item := m.list.SelectedItem(); item != nil {
 			if ti, ok := item.(toolPermItem); ok && !ti.isHeader {
-				if sd, hasSd := m.serverDefaults[ti.serverID]; hasSd {
+				if sd, hasSd := m.namespace.ServerDefaults[ti.serverID]; hasSd {
 					footer.WriteString("\n")
 					if sd {
 						footer.WriteString(m.theme.Warn.Render("Server policy: deny unconfigured tools"))
@@ -683,7 +525,7 @@ func (m ToolPermissionsModel) RenderOverlay(base string, width, height int) stri
 			}
 		}
 
-		if m.denyByDefault {
+		if m.namespace.DenyByDefault {
 			footer.WriteString("\n")
 			footer.WriteString(m.theme.Warn.Render("Namespace policy: deny unconfigured tools"))
 		} else {
@@ -712,31 +554,27 @@ func (m ToolPermissionsModel) RenderOverlay(base string, width, height int) stri
 
 // toolPermDelegate renders items in the tool permissions editor.
 type toolPermDelegate struct {
-	theme          theme.Theme
-	perms          map[string]bool
-	denyByDefault  bool
-	serverDefaults map[string]bool
-	globalDenied   map[string][]string // serverName -> denied tools
+	theme        theme.Theme
+	namespace    config.NamespaceConfig
+	servers      map[string]config.ServerConfig
+	currentPerms map[string]bool
 }
 
-// isGloballyDenied returns whether a tool is in the server's global deny list.
-func (d toolPermDelegate) isGloballyDenied(serverID, toolName string) bool {
-	if d.globalDenied == nil {
-		return false
-	}
-	return slices.Contains(d.globalDenied[serverID], toolName)
+func (d toolPermDelegate) isGloballyDenied(server, tool string) bool {
+	return d.servers[server].IsToolDenied(tool)
 }
 
-// defaultAllowed returns whether tools from the given server are allowed by default.
-func (d toolPermDelegate) defaultAllowed(serverID string) bool {
-	if sd, ok := d.serverDefaults[serverID]; ok {
-		return !sd
-	}
-	return !d.denyByDefault
+func (d toolPermDelegate) defaultAllowed(server string) bool {
+	allowed, _ := d.namespace.ResolveTool(server, config.ToolRule{})
+	return allowed
 }
 
-func newToolPermDelegate(th theme.Theme, perms map[string]bool, denyByDefault bool, serverDefaults map[string]bool, globalDenied map[string][]string) toolPermDelegate {
-	return toolPermDelegate{theme: th, perms: perms, denyByDefault: denyByDefault, serverDefaults: serverDefaults, globalDenied: globalDenied}
+func (d toolPermDelegate) resolve(server, tool string) (allowed, explicit bool) {
+	enabled, explicit := d.currentPerms[server+":"+tool]
+	allowed, _ = d.namespace.ResolveTool(server, config.ToolRule{
+		GloballyDenied: d.isGloballyDenied(server, tool), Enabled: enabled, Explicit: explicit,
+	})
+	return allowed, explicit
 }
 
 func (d toolPermDelegate) Height() int  { return 1 }
@@ -774,13 +612,7 @@ func (d toolPermDelegate) Render(w io.Writer, m list.Model, index int, item list
 		return
 	}
 
-	// Determine current state
-	key := ti.serverID + ":" + ti.toolName
-	enabled, hasExplicit := d.perms[key]
-	if !hasExplicit {
-		enabled = d.defaultAllowed(ti.serverID)
-	}
-
+	enabled, hasExplicit := d.resolve(ti.serverID, ti.toolName)
 	var checkbox string
 	if enabled {
 		checkbox = d.theme.Success.Render("[+]")
@@ -800,9 +632,9 @@ func (d toolPermDelegate) Render(w io.Writer, m list.Model, index int, item list
 	// Show if explicitly configured vs default, and which default applies
 	suffix := ""
 	if !hasExplicit {
-		if _, hasSd := d.serverDefaults[ti.serverID]; hasSd {
+		if _, hasSd := d.namespace.ServerDefaults[ti.serverID]; hasSd {
 			suffix = d.theme.Faint.Render(" (server default)")
-		} else if len(d.serverDefaults) > 0 {
+		} else if len(d.namespace.ServerDefaults) > 0 {
 			// Other servers have overrides, so clarify this is namespace-level
 			suffix = d.theme.Faint.Render(" (namespace default)")
 		} else {

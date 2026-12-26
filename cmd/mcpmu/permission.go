@@ -57,33 +57,19 @@ Examples:
 	RunE: runPermissionSet,
 }
 
-func init() {
-}
-
 func runPermissionSet(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
 	serverName := args[1]
-	toolNameRaw := strings.TrimSpace(args[2])
 	// "allow"/true enables the tool.
 	enabled, err := parseBool(args[3])
 	if err != nil {
 		return err
 	}
 
-	toolName := normalizeToolName(toolNameRaw, serverName)
+	toolName := normalizeToolName(args[2], serverName)
 	var override string
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		// Lookup namespace by name
-		if err := requireNamespace(cfg, namespaceName); err != nil {
-			return err
-		}
-
-		// Lookup server by name
-		if err := requireServer(cfg, serverName); err != nil {
-			return err
-		}
-
 		if err := cfg.SetToolPermission(namespaceName, serverName, toolName, enabled); err != nil {
 			return err
 		}
@@ -128,32 +114,22 @@ Examples:
 	RunE: runPermissionUnset,
 }
 
-func init() {
-}
-
 func runPermissionUnset(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
 	serverName := args[1]
-	toolNameRaw := strings.TrimSpace(args[2])
 
-	toolName := normalizeToolName(toolNameRaw, serverName)
+	toolName := normalizeToolName(args[2], serverName)
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		// Lookup namespace by name
 		if err := requireNamespace(cfg, namespaceName); err != nil {
 			return err
 		}
 
-		// Lookup server by name
 		if err := requireServer(cfg, serverName); err != nil {
 			return err
 		}
 
-		if err := cfg.UnsetToolPermission(namespaceName, serverName, toolName); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.UnsetToolPermission(namespaceName, serverName, toolName)
 	}); err != nil {
 		return err
 	}
@@ -166,9 +142,7 @@ func runPermissionUnset(cmd *cobra.Command, args []string) error {
 // permission list
 // ============================================================================
 
-var (
-	permissionListJSON bool
-)
+var permissionListJSON bool
 
 var permissionListCmd = &cobra.Command{
 	Use:   "list <namespace>",
@@ -202,7 +176,7 @@ func runPermissionList(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("namespace %q not found", namespaceName)
 	}
 
-	permissions := cfg.GetToolPermissionsForNamespace(namespaceName)
+	permissions := cfg.NamespaceRules(namespaceName)
 
 	// Sort by server, then tool
 	sort.Slice(permissions, func(i, j int) bool {
@@ -214,7 +188,9 @@ func runPermissionList(cmd *cobra.Command, args []string) error {
 
 	views := make([]permissionView, 0, len(permissions))
 	for _, p := range permissions {
-		allowed, reason := server.IsToolAllowed(cfg, namespaceName, p.Server, p.ToolName)
+		allowed, reason := ns.ResolveTool(p.Server, config.ToolRule{
+			GloballyDenied: cfg.Servers[p.Server].IsToolDenied(p.ToolName), Explicit: true, Enabled: p.Enabled,
+		})
 		views = append(views, permissionView{
 			Server: p.Server, Tool: p.ToolName, Permission: permissionLabel(p.Enabled),
 			EffectivePermission: permissionLabel(allowed), Reason: reason,
@@ -253,11 +229,7 @@ func outputPermissionsJSON(namespaceName string, ns *config.NamespaceConfig, per
 	if len(ns.ServerDefaults) > 0 {
 		serverDefaults = make(map[string]string, len(ns.ServerDefaults))
 		for srv, deny := range ns.ServerDefaults {
-			if deny {
-				serverDefaults[srv] = "deny"
-			} else {
-				serverDefaults[srv] = "allow"
-			}
+			serverDefaults[srv] = permissionLabel(!deny)
 		}
 	}
 
@@ -294,10 +266,7 @@ func outputPermissionsTable(namespaceName string, ns *config.NamespaceConfig, pe
 		}
 		sort.Strings(serverNames)
 		for _, srv := range serverNames {
-			policy := "allow"
-			if ns.ServerDefaults[srv] {
-				policy = "deny"
-			}
+			policy := permissionLabel(!ns.ServerDefaults[srv])
 			fmt.Printf("  %s: %s by default\n", srv, policy)
 		}
 		fmt.Println()
@@ -353,9 +322,6 @@ Examples:
 	RunE: runPermissionSetServerDefault,
 }
 
-func init() {
-}
-
 func runPermissionSetServerDefault(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
 	serverName := args[1]
@@ -368,19 +334,12 @@ func runPermissionSetServerDefault(cmd *cobra.Command, args []string) error {
 	denyByDefault := !allow
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		if err := cfg.SetServerDefault(namespaceName, serverName, denyByDefault); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.SetServerDefault(namespaceName, serverName, denyByDefault)
 	}); err != nil {
 		return err
 	}
 
-	policy := "allow"
-	if denyByDefault {
-		policy = "deny"
-	}
+	policy := permissionLabel(allow)
 	fmt.Printf("Set server default for %s in namespace %q to %s\n", serverName, namespaceName, policy)
 	return nil
 }
@@ -400,9 +359,6 @@ Examples:
 	RunE: runPermissionUnsetServerDefault,
 }
 
-func init() {
-}
-
 func runPermissionUnsetServerDefault(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
 	serverName := args[1]
@@ -416,11 +372,7 @@ func runPermissionUnsetServerDefault(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		if err := cfg.UnsetServerDefault(namespaceName, serverName); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.UnsetServerDefault(namespaceName, serverName)
 	}); err != nil {
 		return err
 	}
@@ -434,19 +386,8 @@ func runPermissionUnsetServerDefault(cmd *cobra.Command, args []string) error {
 // while preserving legitimate tool names that include dots.
 func normalizeToolName(toolName, serverName string) string {
 	toolName = strings.TrimSpace(toolName)
-	if toolName == "" {
-		return toolName
+	if serverName != "" {
+		return strings.TrimPrefix(toolName, serverName+".")
 	}
-
-	parts := strings.SplitN(toolName, ".", 2)
-	if len(parts) != 2 {
-		return toolName
-	}
-
-	prefix := parts[0]
-	if serverName != "" && prefix == serverName {
-		return parts[1]
-	}
-
 	return toolName
 }

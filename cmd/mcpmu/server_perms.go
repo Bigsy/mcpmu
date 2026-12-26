@@ -46,36 +46,7 @@ Examples:
 }
 
 func runServerDenyTool(cmd *cobra.Command, args []string) error {
-	serverName := args[0]
-	toolNames := args[1:]
-
-	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		if err := requireServer(cfg, serverName); err != nil {
-			return err
-		}
-
-		for _, toolName := range toolNames {
-			toolName = strings.TrimSpace(toolName)
-			if toolName == "" {
-				continue
-			}
-			toolName = normalizeToolName(toolName, serverName)
-			if err := cfg.DenyTool(serverName, toolName); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	if len(toolNames) == 1 {
-		fmt.Printf("Denied tool %q on server %q\n", normalizeToolName(toolNames[0], serverName), serverName)
-	} else {
-		fmt.Printf("Denied %d tools on server %q\n", len(toolNames), serverName)
-	}
-	return nil
+	return updateDeniedTools(args, "Denied", (*config.Config).DenyTool)
 }
 
 // ============================================================================
@@ -97,6 +68,10 @@ Examples:
 }
 
 func runServerAllowTool(cmd *cobra.Command, args []string) error {
+	return updateDeniedTools(args, "Allowed", (*config.Config).AllowTool)
+}
+
+func updateDeniedTools(args []string, action string, update func(*config.Config, string, string) error) error {
 	serverName := args[0]
 	toolNames := args[1:]
 
@@ -111,7 +86,7 @@ func runServerAllowTool(cmd *cobra.Command, args []string) error {
 				continue
 			}
 			toolName = normalizeToolName(toolName, serverName)
-			if err := cfg.AllowTool(serverName, toolName); err != nil {
+			if err := update(cfg, serverName, toolName); err != nil {
 				return err
 			}
 		}
@@ -122,9 +97,9 @@ func runServerAllowTool(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(toolNames) == 1 {
-		fmt.Printf("Allowed tool %q on server %q\n", normalizeToolName(toolNames[0], serverName), serverName)
+		fmt.Printf("%s tool %q on server %q\n", action, normalizeToolName(toolNames[0], serverName), serverName)
 	} else {
-		fmt.Printf("Allowed %d tools on server %q\n", len(toolNames), serverName)
+		fmt.Printf("%s %d tools on server %q\n", action, len(toolNames), serverName)
 	}
 	return nil
 }
