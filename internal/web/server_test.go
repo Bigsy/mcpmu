@@ -841,7 +841,9 @@ func TestNamespacePermission_RejectsSetOnServerDeniedTool(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	srv.httpServer.Handler.ServeHTTP(rec, req)
 
-	// Should redirect (handler always redirects), but the permission must NOT be set
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "denied globally") {
+		t.Fatalf("expected a visible global deny conflict, got %d %s", rec.Code, rec.Body.String())
+	}
 	perms := srv.cfg.GetToolPermissionsForNamespace("default")
 	for _, p := range perms {
 		if p.Server == "test-stdio" && p.ToolName == "echo_tool" {

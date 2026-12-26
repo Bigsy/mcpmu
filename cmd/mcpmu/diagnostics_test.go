@@ -154,3 +154,9 @@ func TestDoctorExecutable(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusDisplayEscapesControls(t *testing.T) {
+	if got := displayName("client\033[2J\nsecond"); strings.ContainsAny(got, "\033\n") || !strings.Contains(got, "client") {
+		t.Fatalf("unsafe terminal label: %q", got)
+	}
+}

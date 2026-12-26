@@ -1428,7 +1428,13 @@ smoke_web_config_cache() {
   python3 scripts/smoke_web_config.py ./mcpmu
 }
 
+smoke_status_preview() {
+  command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 is required"; return 0; }
+  python3 scripts/smoke_status.py ./mcpmu
+}
+
 SMOKE_CHECKS=(
+  smoke_status_preview
   smoke_web_config_cache
   smoke_add_sharing
   smoke_selective_reload

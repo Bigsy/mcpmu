@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -151,6 +152,9 @@ func runDaemonStatus(_ *cobra.Command, _ []string) error {
 	fmt.Printf("Sessions: %d\n", status.Sessions)
 	fmt.Printf("Running upstreams: %d\n", len(status.RunningUpstreams))
 	fmt.Printf("Stopping: %t\n", status.Stopping)
+	var details strings.Builder
+	writeRuntime(&details, &status)
+	fmt.Print(details.String())
 	return nil
 }
 

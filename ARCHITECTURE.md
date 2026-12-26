@@ -1065,6 +1065,26 @@ stays in `supervisor.go`, with `handle.go`, `start_stdio.go`, `start_http.go` an
 `oauth.go` owning handle lifecycle, transport startup and authentication helpers.
 SessionOptions and daemon handshake JSON tags are unchanged.
 
+The daemon's control response adds an optional `runtime` snapshot from
+`Core.RuntimeStatus`. It reads existing sessions, atomic downstream tool-call
+counts, running instance identities and catalog errors without starting
+upstreams. The legacy fields remain readable across revisions. Details drop
+before the 64 KiB control limit, with `truncated` set. `status --watch` polls
+the same read-only operation. Config validation runs independently of daemon
+inspection. Config watcher failures and valid saves use a single ordered
+reload queue so the most recent event determines the warning.
+
+Discovery failures use fixed reason strings. Session responses include
+only the issues for that session's pending servers in MCP result metadata.
+Local daemon inspection can distinguish the owners of private instances.
+Cached namespace preview shares `exposeTool`, `IsToolAllowed` and `toolSurface`
+with live discovery, without constructing a Core. It estimates tokens on
+the full and exposed JSON arrays.
+
+Web action handlers report rejected saves with a non-success HTTP status and
+fixed text. The htmx response error handler displays marked save failures in
+an alert and keeps the original controls in place.
+
 Public `status`/`doctor` use daemon `Inspect`, with a two-second control deadline.
 `ExistingRuntimePaths` derives paths without preparing runtime state; inspection
 validates directory ownership/permissions without repairing them. Status reports

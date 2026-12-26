@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -284,11 +285,7 @@ func (s *Server) handleServerDeniedTools(w http.ResponseWriter, r *http.Request)
 	action := r.FormValue("action")
 	tool := strings.TrimSpace(r.FormValue("tool"))
 	if tool == "" {
-		if r.Header.Get("HX-Request") == "true" {
-			s.handleServerDetailPage(w, r)
-			return
-		}
-		http.Redirect(w, r, "/servers/"+name, http.StatusSeeOther)
+		writeSaveError(w, config.ErrInvalidInput)
 		return
 	}
 
@@ -302,12 +299,13 @@ func (s *Server) handleServerDeniedTools(w http.ResponseWriter, r *http.Request)
 		case "remove":
 			return cfg.AllowTool(name, tool)
 		default:
-			return fmt.Errorf("unknown action %q", action)
+			return config.Errorf(config.ErrInvalidInput, "unknown action")
 		}
 	})
 
 	if err != nil {
-		log.Printf("denied-tools %q: %v", name, err)
+		writeSaveError(w, err)
+		return
 	}
 
 	if r.Header.Get("HX-Request") == "true" {
@@ -336,7 +334,8 @@ func (s *Server) handleNamespaceSetDefault(w http.ResponseWriter, r *http.Reques
 	})
 
 	if err != nil {
-		log.Printf("set-default namespace %q: %v", name, err)
+		writeSaveError(w, err)
+		return
 	}
 
 	s.redirectBack(w, r, "/namespaces/"+name)
@@ -364,7 +363,7 @@ func (s *Server) handleNamespacePermission(w http.ResponseWriter, r *http.Reques
 		// Reject setting permissions on server-level denied tools (but allow unset to clean up stale entries)
 		if action == "set" {
 			if srv, ok := cfg.GetServer(server); ok && srv.IsToolDenied(tool) {
-				return fmt.Errorf("tool %q is denied at server level", tool)
+				return errGloballyDenied
 			}
 		}
 		switch action {
@@ -374,12 +373,13 @@ func (s *Server) handleNamespacePermission(w http.ResponseWriter, r *http.Reques
 		case "unset":
 			return cfg.UnsetToolPermission(name, server, tool)
 		default:
-			return fmt.Errorf("unknown action %q", action)
+			return config.Errorf(config.ErrInvalidInput, "unknown action")
 		}
 	})
 
 	if err != nil {
-		log.Printf("permission %q: %v", name, err)
+		writeSaveError(w, err)
+		return
 	}
 
 	if r.Header.Get("HX-Request") == "true" {
@@ -414,12 +414,13 @@ func (s *Server) handleNamespaceServerDefault(w http.ResponseWriter, r *http.Req
 		case "unset":
 			return cfg.UnsetServerDefault(name, server)
 		default:
-			return fmt.Errorf("unknown action %q", action)
+			return config.Errorf(config.ErrInvalidInput, "unknown action")
 		}
 	})
 
 	if err != nil {
-		log.Printf("server-default %q: %v", name, err)
+		writeSaveError(w, err)
+		return
 	}
 
 	s.redirectBack(w, r, "/namespaces/"+name)
@@ -439,4 +440,22 @@ func (s *Server) redirectBack(w http.ResponseWriter, r *http.Request, fallback s
 		return
 	}
 	http.Redirect(w, r, fallback, http.StatusSeeOther)
+}
+
+var errGloballyDenied = errors.New("tool is globally denied")
+
+// Use only fixed text here. Storage and parse errors can contain config values.
+func writeSaveError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	message := "Could not save changes. Check the config file and its write permissions, then retry."
+	switch {
+	case errors.Is(err, errGloballyDenied):
+		status, message = http.StatusConflict, "This tool is denied globally. Review the server deny list."
+	case errors.Is(err, config.ErrNotFound), errors.Is(err, config.ErrAlreadyExists):
+		status, message = http.StatusConflict, "The configuration changed. Reload the page and try again."
+	case errors.Is(err, config.ErrInvalidInput):
+		status, message = http.StatusBadRequest, "Could not save changes. Check the submitted values."
+	}
+	w.Header().Set("X-Mcpmu-Save-Error", "true")
+	http.Error(w, message, status)
 }

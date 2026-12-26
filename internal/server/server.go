@@ -106,6 +106,10 @@ type Session struct {
 	// Protocol state. protocolVersion is the revision this session settled on
 	// during initialize — per-session, not per-process, because two daemon
 	// sessions against one Core may negotiate different revisions.
+	clientName      string
+	connectedAt     time.Time
+	activeCalls     atomic.Int64
+	totalCalls      atomic.Uint64
 	initialized     bool
 	protocolVersion string
 	// clientCaps is what the client declared at initialize (see
@@ -185,6 +189,7 @@ func NewSession(core *Core, opts Options) (*Session, error) {
 		lifetime:       lifetime,
 		cancelLifetime: cancelLifetime,
 		id:             core.newSessionID(),
+		connectedAt:    time.Now().UTC(),
 		opts:           opts,
 		reader:         bufio.NewReader(opts.Stdin),
 		writer:         opts.Stdout,

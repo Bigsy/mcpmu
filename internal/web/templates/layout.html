@@ -24,7 +24,16 @@
       return value.replace(/["\\]/g, "\\$&");
     }
 
+    document.addEventListener("htmx:responseError", function(evt) {
+      var xhr = evt.detail.xhr;
+      if (xhr.getResponseHeader("X-Mcpmu-Save-Error") !== "true") return;
+      var alert = document.getElementById("save-error");
+      alert.textContent = xhr.responseText.trim();
+      alert.hidden = false;
+    });
+
     document.addEventListener("htmx:beforeRequest", function(evt) {
+      document.getElementById("save-error").hidden = true;
       var elt = evt.detail && evt.detail.elt;
       if (!elt) {
         return;
@@ -61,6 +70,10 @@
         return;
       }
 
+      if (!evt.detail.shouldSwap) {
+        pendingByRootId.delete(id);
+        return;
+      }
       target.style.minHeight = pending.rootHeight + "px";
     });
 
@@ -149,6 +162,7 @@
   </header>
 
   <main class="main">
+    <div id="save-error" class="card" role="alert" hidden style="position:sticky;top:1rem;z-index:10;padding:12px;color:var(--danger);border-color:var(--danger)"></div>
     {{with configWarning}}<div role="alert" class="text-muted">{{.}}</div>{{end}}
     {{block "content" .}}{{end}}
   </main>

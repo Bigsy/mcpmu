@@ -434,7 +434,7 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeSaveError(w, err)
 		return
 	}
 
@@ -461,7 +461,7 @@ func (s *Server) handleServerToggle(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeSaveError(w, err)
 		return
 	}
 
@@ -653,7 +653,7 @@ func (s *Server) handleNamespaceDelete(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeSaveError(w, err)
 		return
 	}
 
@@ -684,7 +684,7 @@ func (s *Server) handleNamespaceAssign(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeSaveError(w, err)
 		return
 	}
 
@@ -715,7 +715,7 @@ func (s *Server) handleNamespaceUnassign(w http.ResponseWriter, r *http.Request)
 	})
 
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeSaveError(w, err)
 		return
 	}
 

@@ -44,7 +44,8 @@ type Core struct {
 	aggregator *Aggregator
 
 	notifications NotificationBroadcaster
-	reloadCh      chan *config.Config
+	reloadCh      chan reloadEvent
+	reloadHealth  ReloadHealth // guarded by coreMu
 	configPath    string
 	debounceDelay time.Duration
 	watchOnce     sync.Once
@@ -90,13 +91,14 @@ func NewCore(opts Options) (*Core, error) {
 		lifetime:         lifetime,
 		cancelLifetime:   cancelLifetime,
 		cfg:              opts.Config,
+		reloadHealth:     ReloadHealth{AppliedAt: time.Now().UTC()},
 		configGeneration: 1,
 		recorder:         newRecorderForConfig(opts.Config, opts.ConfigPath),
 		sessions:         make(map[*Session]struct{}),
 		subscriptions:    newResourceSubscriptions(),
 		bus:              bus,
 		supervisor:       supervisor,
-		reloadCh:         make(chan *config.Config, 1),
+		reloadCh:         make(chan reloadEvent, 1),
 		configPath:       opts.ConfigPath,
 		debounceDelay:    opts.DebounceDelay,
 	}
@@ -361,8 +363,8 @@ func (c *Core) StartWatching(ctx context.Context) {
 				select {
 				case <-reloadCtx.Done():
 					return nil
-				case cfg := <-c.reloadCh:
-					c.applyReload(reloadCtx, cfg, nil)
+				case event := <-c.reloadCh:
+					c.applyReloadEvent(reloadCtx, event, nil)
 				}
 			}
 		})

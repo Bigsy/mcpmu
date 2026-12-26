@@ -199,6 +199,20 @@ Permission edits submitted together in the TUI save as one batch. If a reference
 server or namespace was removed while the editor was open, the save fails and
 reports the error without saving any of the batch.
 
+### Preview a namespace
+
+```bash
+mcpmu namespace preview work
+mcpmu ns preview work --compress medium --json
+```
+
+Preview lists available tools, explains denials and estimates the size of the
+tool definitions an agent would receive. Try a compression level without
+saving it. Preview uses the last cached discovery and never starts a server.
+A partial result lists which servers still need discovery. The JSON
+`tools` array shows the client-facing definitions, including wrappers when
+compression is enabled.
+
 ## Reduce tool-schema context costs
 
 If your client loads every tool schema up front, try compression on a large
@@ -266,6 +280,7 @@ A stopped server in a manager may still be running for an agent.
 ```bash
 mcpmu status           # resolved config, daemon availability and running instances
 mcpmu status --json
+mcpmu status --watch  # refresh connected clients and active calls every two seconds
 mcpmu doctor          # config, executable, working-directory and env checks
 mcpmu doctor --json
 ```
@@ -280,6 +295,12 @@ in the inherited environment because `--env` values are saved in the config.
 Missing configs use empty defaults. Status succeeds for a determined absent daemon;
 doctor exits 1 for invalid config or failed local prerequisite checks. Environment
 checks show variable names and outcomes, never values.
+
+Status shows each daemon client's namespace, connection duration and tool
+call counts. It identifies private and shared upstreams, discovery failures
+and the last applied configuration. If a bad edit breaks reload, status can
+still show what the daemon is serving. Use `--watch --json` for one JSON
+report per line. The web UI also reports failed permission saves in place.
 
 Serve reloads keep unaffected upstreams running. Permission/compression edits
 retain instances; runtime edits restart affected servers. Invalid external edits

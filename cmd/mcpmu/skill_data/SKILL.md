@@ -259,6 +259,7 @@ Namespaces group servers into profiles — e.g. work, personal, minimal. The `na
 ```bash
 mcpmu namespace add <name> --description "desc"
 mcpmu namespace list [--json]
+mcpmu namespace preview <name> [--compress <level|off>] [--json]  # cached tools and token estimates
 mcpmu namespace remove <name> [--yes]
 mcpmu namespace assign <namespace> <server>
 mcpmu namespace unassign <namespace> <server>
@@ -573,7 +574,8 @@ mcpmu completion fish > ~/.config/fish/completions/mcpmu.fish
 ## Diagnostics
 
 ```bash
-mcpmu status [--json]   # resolved config, daemon state, running instances
+mcpmu status [--json]   # daemon clients, upstreams, discovery and reload health
+mcpmu status --watch    # interactive monitor, Ctrl+C to stop
 mcpmu doctor [--json]   # config validity, executables, cwd, env vars referenced by HTTP headers/auth
 ```
 

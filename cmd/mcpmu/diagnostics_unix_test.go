@@ -15,7 +15,7 @@ import (
 )
 
 func TestStatusControlFixture(t *testing.T) {
-	for _, mode := range []string{"running", "incompatible", "timeout"} {
+	for _, mode := range []string{"running", "incompatible", "timeout", "invalid-config"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "ms-")
 			if err != nil {
@@ -74,11 +74,21 @@ func TestStatusControlFixture(t *testing.T) {
 				}
 				_ = encoder.Encode(daemon.ControlResponse{OK: true, Status: &daemon.StatusResponse{ConfigPath: canonical, Build: build, RunningUpstreams: []string{"fixture"}, Sessions: 2}})
 			}()
+			if mode == "invalid-config" {
+				if err := os.WriteFile(configPath, []byte(`{"secret":`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			report, err := collectDiagnostics(ctx, false)
-			if err != nil {
+			want := mode
+			if mode == "invalid-config" {
+				if err == nil || report.ConfigValid || report.DaemonEnabled != nil {
+					t.Fatalf("invalid config: %+v, %v", report, err)
+				}
+				want = "running"
+			} else if err != nil {
 				t.Fatal(err)
 			}
-			want := mode
 			if mode == "timeout" {
 				want = "unavailable"
 			}

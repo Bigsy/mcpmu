@@ -49,15 +49,17 @@ type ControlResponse struct {
 }
 
 type StatusResponse struct {
-	Socket           string   `json:"socket"`
-	Build            string   `json:"build"`
-	Version          string   `json:"version"`
-	Revision         string   `json:"revision"`
-	ConfigPath       string   `json:"configPath"`
-	PID              int      `json:"pid"`
-	Sessions         int      `json:"sessions"`
-	RunningUpstreams []string `json:"runningUpstreams"`
-	Stopping         bool     `json:"stopping"`
+	Runtime          *server.RuntimeStatus `json:"runtime,omitempty"`
+	Truncated        bool                  `json:"truncated,omitempty"`
+	Socket           string                `json:"socket"`
+	Build            string                `json:"build"`
+	Version          string                `json:"version"`
+	Revision         string                `json:"revision"`
+	ConfigPath       string                `json:"configPath"`
+	PID              int                   `json:"pid"`
+	Sessions         int                   `json:"sessions"`
+	RunningUpstreams []string              `json:"runningUpstreams"`
+	Stopping         bool                  `json:"stopping"`
 }
 
 func marshalLine(value any) ([]byte, error) {

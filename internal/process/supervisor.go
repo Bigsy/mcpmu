@@ -513,12 +513,22 @@ func (s *Supervisor) RunningCount() int {
 
 // RunningServers returns the IDs of running servers.
 func (s *Supervisor) RunningServers() []string {
+	instances := s.RunningInstances()
+	names := make([]string, len(instances))
+	for i, id := range instances {
+		names[i] = id.Server
+	}
+	return names
+}
+
+// RunningInstances retains the owning session for private upstreams.
+func (s *Supervisor) RunningInstances() []InstanceID {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ids := make([]string, 0, len(s.handles))
+	ids := make([]InstanceID, 0, len(s.handles))
 	for id, h := range s.handles {
 		if h.IsRunning() {
-			ids = append(ids, id.Server)
+			ids = append(ids, id)
 		}
 	}
 	return ids

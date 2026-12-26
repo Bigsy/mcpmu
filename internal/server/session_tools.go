@@ -47,23 +47,21 @@ func (s *Session) handleToolsList(ctx context.Context) (any, *RPCError) {
 	// is handled synchronously on the main loop, and shutdown must cut the
 	// discovery grace period short while a client cancelling its own tools/list
 	// must not abort a server start other requests are waiting on.
-	tools := s.visibleTools(s.lifetime)
+	tools, meta := s.visibleTools(s.lifetime)
 
-	// Compressed surface: the client sees only the wrapper tools; the full
-	// listing rides inside invoke_tool's description (and list_tools). Manager
-	// tools stay real — they are already opt-in and tiny.
-	if compression.Enabled() {
-		wrappers := wrapperTools(formatListing(compression, tools))
-		if s.opts.ExposeManagerTools {
-			wrappers = append(wrappers, s.currentAggregator().ManagerTools()...)
-		}
-		return toolsListResult{Tools: wrappers}, nil
-	}
-
+	tools = toolSurface(compression, tools)
 	if s.opts.ExposeManagerTools {
 		tools = append(tools, s.currentAggregator().ManagerTools()...)
 	}
-	return toolsListResult{Tools: tools}, nil
+	return toolsListResult{Tools: tools, Meta: meta}, nil
+}
+
+// toolSurface is shared by live discovery and the offline namespace preview.
+func toolSurface(level config.CompressionLevel, tools []AggregatedTool) []AggregatedTool {
+	if level.Enabled() {
+		return wrapperTools(formatListing(level, tools))
+	}
+	return tools
 }
 
 // visibleTools returns this session's permission-filtered upstream tools in
@@ -72,7 +70,7 @@ func (s *Session) handleToolsList(ctx context.Context) (any, *RPCError) {
 // Manager tools are not included — exposure is the caller's choice. ctx bounds
 // the grace period: handleToolsList passes the session lifetime, the async
 // list_tools wrapper the request context (like any other tools/call).
-func (s *Session) visibleTools(ctx context.Context) []AggregatedTool {
+func (s *Session) visibleTools(ctx context.Context) ([]AggregatedTool, json.RawMessage) {
 	s.mu.RLock()
 	activeNamespaceName := s.activeNamespaceName
 	activeServerNames := s.activeServerNames
@@ -94,6 +92,7 @@ func (s *Session) visibleTools(ctx context.Context) []AggregatedTool {
 	// Pass the caller's snapshot of activeServerNames so the goroutine
 	// doesn't re-read state that a concurrent reload could change.
 	stillPending := s.pendingServers(activeServerNames)
+	meta := s.discoveryMeta(stillPending)
 	if len(stillPending) > 0 && s.bgDiscovering.CompareAndSwap(false, true) {
 		s.spawn("background discovery", func(ctx context.Context) error {
 			s.discoverAndNotify(ctx, stillPending)
@@ -118,7 +117,7 @@ func (s *Session) visibleTools(ctx context.Context) []AggregatedTool {
 			filtered = append(filtered, tool)
 		}
 	}
-	return filtered
+	return filtered, meta
 }
 
 func (s *Session) splitServersBySharing(serverNames []string) (shared, private []string) {
@@ -198,6 +197,11 @@ func (s *Session) handleToolsCall(ctx context.Context, params json.RawMessage) (
 	if err := json.Unmarshal(params, &req); err != nil {
 		return nil, ErrInvalidParams(err.Error())
 	}
+
+	// Count each downstream tools/call once, including wrappers and denials.
+	s.totalCalls.Add(1)
+	s.activeCalls.Add(1)
+	defer s.activeCalls.Add(-1)
 
 	// Compressed surface: intercept the wrapper tools before ParseToolName.
 	// Resolved once per request so the intercept and the listing a wrapper
@@ -282,9 +286,12 @@ func (s *Session) handleToolsCall(ctx context.Context, params json.RawMessage) (
 // the effective compression concurrently, so neither is re-read here.
 func (s *Session) handleListToolsWrapper(ctx context.Context, router *Router, level config.CompressionLevel) (any, *RPCError) {
 	start := time.Now()
-	listing := formatListing(level, s.visibleTools(ctx))
+	tools, meta := s.visibleTools(ctx)
+	listing := formatListing(level, tools)
 	router.recordMeta(wrapperListTools, start, nil)
-	return textResult(listing), nil
+	result := textResult(listing)
+	result.Meta = meta
+	return result, nil
 }
 
 // handleGetToolSchemaWrapper serves the get_tool_schema wrapper. A single

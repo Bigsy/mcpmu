@@ -8,13 +8,33 @@ For task-focused guidance, see [Tool permissions](permissions.md) and
 ## Read-only diagnostics
 
 ```bash
-mcpmu status [--json]
+mcpmu status [--watch] [--json]
 mcpmu doctor [--json]
 ```
 
 Status reports the resolved config path, whether missing-file defaults were used,
 the daemon setting, availability, build compatibility when known, and the daemon's
 running instance names. It does not inspect isolated or dedicated HTTP serves.
+Use `status --watch` to refresh every two seconds until Ctrl+C. A terminal
+redraws in place. Pipes receive successive reports and `--json` emits one JSON
+object per line. Client names are self-reported. Counts cover downstream
+`tools/call` requests, including wrapper calls and denials, since each client
+connected. A private instance lists its owning session.
+
+The optional `daemon.runtime` object contains `clients`, `instances`, `discovery`
+and `reload`. The last successful load time is `reload.appliedAt`. A failed
+reload adds `failedAt` and a redacted `error` until the next successful load.
+An invalid file still yields daemon information with `configValid: false` and
+`daemonEnabled: null`. A single report exits 1 for this error. Watch mode
+keeps polling for recovery. Older daemons and pidfile fallback may lack
+details. Oversized responses set `daemon.truncated`.
+
+A partial MCP `tools/list` or compressed `list_tools` response carries
+`_meta["mcpmu.bigsy.uk/discovery"]` when discovery is pending or has failed.
+Each entry identifies the affected server, gives a short reason, and sets
+`lastGood` when retaining a previously verified catalog. Clients may hide
+metadata. Check `mcpmu status` for shared-daemon diagnostics.
+
 Doctor additionally checks local stdio executables, working directories and
 referenced bearer/header environment variables, respecting server overrides.
 For a bare command, an explicit server `PATH` replaces the inherited search
@@ -266,6 +286,7 @@ identity, and executable path. Windows continues to use embedded serve.
 
 ```bash
 mcpmu namespace list [--json]
+mcpmu namespace preview <name> [--compress <level|off>] [--json]
 mcpmu namespace add <name> --description "desc"
 mcpmu namespace remove <name> [--yes]
 mcpmu namespace assign <namespace> <server>
@@ -281,6 +302,22 @@ namespace (`low`, `medium`, `high`, `max`; `off` clears it) — serve sessions o
 that namespace compress without needing `--compress`, and an explicit
 `--compress` flag overrides the stored level. The level shows in
 `namespace list` (COMPRESS column, `compression` JSON field).
+
+### Namespace preview
+
+Preview uses the selected config and its `toolcache.json`. It makes no upstream
+requests or writes. Server states are `cached`, `uncached`, `missing` and
+`disabled`. A missing or unreadable cache yields a partial result for enabled
+servers. A cached empty list is a known result. Cached tools can be stale.
+Start the server in a manager or request tools from a client to refresh discovery.
+
+JSON includes allowed target names in `available`, blocked names and reasons
+in `denied`, and client-facing definitions in `tools`. The latter excludes
+optional manager tools. The namespace setting controls compression unless
+overridden for this preview with `--compress`. `fullTokens` and `exposedTokens`
+estimate the serialized JSON tool arrays with cl100k_base, including the
+wrapper descriptions. Small catalogs may cost more with wrappers. Client
+formatting, later schema fetches and model-specific tokenization can differ.
 
 ## Server-level global deny list
 

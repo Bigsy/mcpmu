@@ -396,7 +396,7 @@ func TestServer_ReloadChannel_ReceivesNewConfig(t *testing.T) {
 	}
 
 	select {
-	case srv.reloadCh <- newCfg:
+	case srv.reloadCh <- reloadEvent{cfg: newCfg}:
 		// Config sent
 	case <-time.After(time.Second):
 		t.Fatal("Timeout sending to reload channel")

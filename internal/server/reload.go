@@ -4,23 +4,49 @@ import (
 	"context"
 	"log"
 	"slices"
+	"time"
 
 	"github.com/Bigsy/mcpmu/internal/config"
 )
 
-// watchConfig watches the config file for changes and sends new config to reloadCh.
-// It watches the parent directory (not the file) to handle atomic renames.
+// Keep failures and valid saves in the same queue so completion of an older
+// reload cannot clear a newer failure. Watch reports only redacted errors.
+type reloadEvent struct {
+	cfg *config.Config
+	err error
+}
+
 func (c *Core) watchConfig(ctx context.Context, configPath string) {
-	report := func(err error) { log.Printf("%v", err) }
-	err := config.Watch(ctx, configPath, c.debounceDelay, func(cfg *config.Config) {
+	send := func(event reloadEvent) {
 		select {
-		case c.reloadCh <- cfg:
+		case c.reloadCh <- event:
 		case <-ctx.Done():
 		}
-	}, report)
-	if err != nil {
+	}
+	report := func(err error) {
+		log.Printf("%v", err)
+		send(reloadEvent{err: err})
+	}
+	if err := config.Watch(ctx, configPath, c.debounceDelay, func(cfg *config.Config) {
+		send(reloadEvent{cfg: cfg})
+	}, report); err != nil {
 		report(err)
 	}
+}
+
+func (c *Core) applyReloadEvent(ctx context.Context, event reloadEvent, initiator *Session) {
+	if event.err == nil {
+		c.applyReload(ctx, event.cfg, initiator)
+	}
+	c.coreMu.Lock()
+	defer c.coreMu.Unlock()
+	now := time.Now().UTC()
+	if event.err != nil {
+		c.reloadHealth.FailedAt = &now
+		c.reloadHealth.Error = event.err.Error()
+		return
+	}
+	c.reloadHealth = ReloadHealth{AppliedAt: now}
 }
 
 // applyReload applies a new configuration once at Core scope, then re-resolves

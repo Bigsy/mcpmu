@@ -69,9 +69,8 @@ func (s *Session) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 
-		case newCfg := <-reloadCh:
-			// Config file changed - apply reload
-			s.applyReload(ctx, newCfg)
+		case event := <-reloadCh:
+			s.applyReloadEvent(ctx, event, s)
 
 		case r, ok := <-lines:
 			if !ok {
@@ -350,6 +349,11 @@ func (s *Session) handleInitialize(ctx context.Context, params json.RawMessage) 
 
 	s.protocolVersion = negotiateProtocolVersion(req.ProtocolVersion)
 	s.clientCaps = parseClientCapabilities(req.Capabilities)
+	// Bound untrusted client names before retaining them for status reports.
+	s.clientName = req.ClientInfo.Name
+	if len(s.clientName) > 128 {
+		s.clientName = string([]rune(s.clientName[:128])) + "…"
+	}
 	s.initialized = true
 
 	// Build capabilities
@@ -498,6 +502,7 @@ type promptsCapability struct {
 }
 
 type toolsListResult struct {
+	Meta  json.RawMessage  `json:"_meta,omitempty"`
 	Tools []AggregatedTool `json:"tools"`
 }
 

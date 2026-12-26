@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -337,12 +336,15 @@ func (d *Daemon) status() StatusResponse {
 	sessions := len(d.sessions)
 	stopping := d.stopping
 	d.mu.Unlock()
-	running := d.core.RunningServers()
-	slices.Sort(running)
+	runtime := d.core.RuntimeStatus()
+	running := make([]string, len(runtime.Instances))
+	for i, instance := range runtime.Instances {
+		running[i] = instance.Server
+	}
 	return StatusResponse{
 		Socket: d.paths.Socket, Build: d.opts.Build, Version: d.opts.Version,
 		Revision: d.opts.Revision, ConfigPath: d.opts.ConfigPath, PID: os.Getpid(),
-		Sessions: sessions, RunningUpstreams: running, Stopping: stopping,
+		Runtime: &runtime, Sessions: sessions, RunningUpstreams: running, Stopping: stopping,
 	}
 }
 
@@ -355,6 +357,20 @@ func (d *Daemon) writeHandshakeError(conn net.Conn, message string) {
 
 func (d *Daemon) writeControl(conn net.Conn, response ControlResponse) {
 	data, _ := marshalLine(response)
+	// Keep control compatible with clients that cap frames at 64 KiB.
+	if len(data) > maxControlLine && response.Status != nil {
+		summary := *response.Status
+		summary.Truncated = true
+		if summary.Runtime != nil {
+			summary.Runtime = &server.RuntimeStatus{Reload: summary.Runtime.Reload}
+		}
+		response.Status = &summary
+		data, _ = marshalLine(response)
+		if len(data) > maxControlLine {
+			summary.RunningUpstreams = nil
+			data, _ = marshalLine(response)
+		}
+	}
 	_ = writeAll(conn, data)
 }
 

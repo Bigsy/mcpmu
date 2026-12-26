@@ -725,3 +725,31 @@ func TestStopFallsBackToValidatedPIDFile(t *testing.T) {
 		t.Fatal("sleep exited successfully after SIGTERM; want signal exit")
 	}
 }
+
+func TestStatusResponseFitsControlFrame(t *testing.T) {
+	daemonConn, client := net.Pipe()
+	defer func() { _ = client.Close() }()
+	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	status := StatusResponse{Sessions: 12, Runtime: &server.RuntimeStatus{
+		Reload:  server.ReloadHealth{AppliedAt: time.Now()},
+		Clients: []server.ClientStatus{{Client: strings.Repeat("a", maxControlLine)}},
+	}}
+	go func() {
+		defer func() { _ = daemonConn.Close() }()
+		(&Daemon{}).writeControl(daemonConn, ControlResponse{OK: true, Status: &status})
+	}()
+	line, err := readBoundedLine(bufio.NewReaderSize(client, maxControlLine), maxControlLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response ControlResponse
+	if err := json.Unmarshal(line, &response); err != nil {
+		t.Fatal(err)
+	}
+	got := response.Status
+	if got == nil || !got.Truncated || got.Sessions != 12 || got.Runtime == nil || got.Runtime.Reload.AppliedAt.IsZero() {
+		t.Fatalf("summary = %+v", got)
+	}
+}
