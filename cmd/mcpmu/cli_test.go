@@ -1717,3 +1717,45 @@ func TestCLI_Server_DenyTool_ServerNotFound(t *testing.T) {
 		t.Fatal("expected error for non-existent server")
 	}
 }
+
+func TestCLI_Permission_GlobalDenyOverridesAllow(t *testing.T) {
+	t.Parallel()
+	path := setupTestConfig(t)
+	run := func(args ...string) string {
+		t.Helper()
+		out, stderr, err := runCLI(testBinary, path, args...)
+		if err != nil {
+			t.Fatalf("%v: %v, %s", args, err, stderr)
+		}
+		return out
+	}
+	run("add", "files", "--", "echo")
+	run("namespace", "add", "work")
+	run("namespace", "assign", "work", "files")
+	run("server", "deny-tool", "files", "delete")
+	out := run("permission", "set", "work", "files", "delete", "allow")
+	if !strings.Contains(out, "globally denied") {
+		t.Fatalf("missing override warning: %s", out)
+	}
+	table := run("permission", "list", "work")
+	if !strings.Contains(strings.Join(strings.Fields(table), " "), "files delete allow deny (tool is globally denied") {
+		t.Fatalf("expected configured allow and effective deny: %s", table)
+	}
+	check := func(effective string, global bool) {
+		t.Helper()
+		var result struct {
+			Permissions []struct{ Permission, EffectivePermission, Reason string }
+		}
+		out := run("permission", "list", "work", "--json")
+		if err := json.Unmarshal([]byte(out), &result); err != nil || len(result.Permissions) != 1 {
+			t.Fatalf("permissions: %s, %v", out, err)
+		}
+		p := result.Permissions[0]
+		if p.Permission != "allow" || p.EffectivePermission != effective || strings.Contains(p.Reason, "globally denied") != global {
+			t.Fatalf("unexpected permission: %+v", p)
+		}
+	}
+	check("deny", true)
+	run("server", "allow-tool", "files", "delete")
+	check("allow", false)
+}

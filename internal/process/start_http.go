@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"maps"
-	"os"
 	"time"
 
 	"github.com/Bigsy/mcpmu/internal/config"
@@ -30,7 +29,7 @@ func (s *Supervisor) startHTTP(ctx context.Context, id InstanceID, generation ui
 
 	// Check bearer token first (highest priority)
 	if srv.BearerTokenEnvVar != "" {
-		token := os.Getenv(srv.BearerTokenEnvVar)
+		token := ServerEnv(srv, srv.BearerTokenEnvVar)
 		if token == "" {
 			err := fmt.Errorf("bearer token env var %s is not set", srv.BearerTokenEnvVar)
 			s.emitStatus(name, events.StateError, 0, nil, err.Error())
@@ -65,7 +64,7 @@ func (s *Supervisor) startHTTP(ctx context.Context, id InstanceID, generation ui
 	headers := make(map[string]string)
 	maps.Copy(headers, srv.HTTPHeaders)
 	for headerName, envVarName := range srv.EnvHTTPHeaders {
-		if value := os.Getenv(envVarName); value != "" {
+		if value := ServerEnv(srv, envVarName); value != "" {
 			headers[headerName] = value
 		}
 	}

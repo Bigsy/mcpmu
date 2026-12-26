@@ -172,8 +172,8 @@ closing such a completed Session.
 
 The daemon inherits the environment and working directory of the shim that won
 the spawn race. Server configs should therefore use absolute `cwd` values and
-explicit `env` entries; `env_http_headers` also resolve in that inherited daemon
-environment. Environment is deliberately not part of daemon identity because
+explicit `env` entries. HTTP bearer and header lookups prefer server overrides
+over the inherited daemon environment. Environment is deliberately not part of daemon identity because
 that would fragment sharing per caller.
 
 Shared upstreams also share server-side login state, OAuth/token use, and rate
@@ -853,7 +853,14 @@ upstream instance cannot interfere with each other.
 
 ## HTTP Server Custom Headers
 
-For `streamable_http` servers, two map fields on `ServerConfig` flow from the CLI (`--header`/`--env-header`), TUI form, and web form through `internal/config` (parsed and validated by `ParseHeaderLines`) into `supervisor.go`'s `StreamableHTTPConfig.HTTPHeaders` and out through `streamable_http_transport.Send` on every request. Static headers (`http_headers`) are stored verbatim in `~/.config/mcpmu/config.json`; env-backed headers (`env_http_headers`) are resolved from the named env var at request time so secrets stay out of the file. The two maps are merged at request build time with env-backed entries taking precedence on name collision; missing env vars are silently omitted (a no-op when the header is optional). Used in practice for Cloudflare Access (`CF-Access-Client-Id` / `CF-Access-Client-Secret`) on top of any auth mode.
+The CLI, TUI and web forms populate `ServerConfig.HTTPHeaders` and
+`EnvHTTPHeaders`. Static values are stored verbatim in config. When an upstream
+connects, `internal/process/start_http.go` copies the static headers and adds
+nonempty environment-backed headers using `ServerEnv`. An unset or empty
+variable leaves the optional header out. The HTTP transport sends the resulting
+headers on each request, alongside the configured authentication mode.
+Use inherited environment variables for secrets since server `env` overrides
+are stored on disk.
 
 ## Resource and Prompt Passthrough
 
@@ -1061,7 +1068,12 @@ unavailable; build compatibility is unknown in pidfile fallback mode. JSON check
 have stable `server`, `kind`, optional `name` and `ok` fields. Configuration errors
 and definite local prerequisite failures exit 1; determined daemon absence and
 contextual daemon availability warnings do not fail diagnostics. Executable checks
-never run commands or query credentials. These commands describe the shared daemon
+never run commands or query credentials. Doctor and supervisor startup share
+`process.ResolveExecutable` for stdio and `process.ServerEnv` for HTTP. Bare
+commands use the parent lookup unless a server explicitly overrides `PATH`,
+in which case only absolute entries in the override are searched. The PATH
+augmentation in `buildEnv` applies to child processes after executable lookup.
+These commands describe the shared daemon
 and local CLI environment, not dedicated HTTP or isolated serving processes.
 
 The CLI `add --shared=<bool>` persists an explicit server sharing setting for

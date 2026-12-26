@@ -98,3 +98,56 @@ func TestKeyringStore_DeleteRemovesChunks(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyringStore_IndexRoundTrip(t *testing.T) {
+	keyring.MockInit()
+	store := &KeyringStore{}
+	// Start with a legacy inline index, grow beyond one item, then shrink.
+	for i := range 3 {
+		cred := keyringTestCredential(10)
+		cred.ServerURL += "/" + strings.Repeat(string(rune('a'+i)), 800)
+		if err := store.Put(cred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker, err := keyring.Get(keyringService, keyringIndexKey)
+	gen, count, ok := parseChunkMarker(marker)
+	if err != nil || !ok || count != 2 {
+		t.Fatalf("expected two index chunks, got %q, %v", marker, err)
+	}
+	list, err := store.List()
+	if err != nil || len(list) != 3 {
+		t.Fatalf("listed %d credentials, %v", len(list), err)
+	}
+	if err := store.Delete(list[1].ServerURL); err != nil {
+		t.Fatal(err)
+	}
+	inline, err := keyring.Get(keyringService, keyringIndexKey)
+	if err != nil || !strings.HasPrefix(inline, "[") {
+		t.Fatalf("expected inline index after deletion, got %q, %v", inline, err)
+	}
+	for i := range count {
+		if _, err := keyring.Get(keyringService, chunkKey(keyringIndexKey, gen, i)); !errors.Is(err, keyring.ErrNotFound) {
+			t.Errorf("stale index chunk %d: %v", i, err)
+		}
+	}
+	remaining, err := store.List()
+	if err != nil || len(remaining) != 2 || remaining[0].ServerURL != list[0].ServerURL || remaining[1].ServerURL != list[2].ServerURL {
+		t.Fatalf("wrong credentials after deletion, count=%d, err=%v", len(remaining), err)
+	}
+}
+
+func TestKeyringStore_MissingIndexChunk(t *testing.T) {
+	keyring.MockInit()
+	store := &KeyringStore{}
+	marker := keyringChunkedPrefix + "broken:2"
+	if err := keyring.Set(keyringService, keyringIndexKey, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.List(); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("expected index read error, got %v", err)
+	}
+	if err := store.addToIndex("https://example.com"); err == nil {
+		t.Fatal("overwrote a damaged index")
+	}
+}

@@ -190,6 +190,9 @@ The first matching rule wins, in order of **global deny → tool rule →
 server default → namespace default → allow**. See [Tool permissions](docs/permissions.md) for
 recipes, the full resolution model, and the interaction with compression.
 
+`mcpmu permission list work` shows the configured and effective permissions
+for each explicit rule. If a global deny overrides an allow, the table explains why.
+
 Permission edits submitted together in the TUI save as one batch. If a referenced
 server or namespace was removed while the editor was open, the save fails and
 reports the error without saving any of the batch.
@@ -268,6 +271,10 @@ mcpmu doctor --json
 Both commands are read-only and support `--config`. They never start upstreams,
 perform OAuth login, or start a daemon. Doctor checks the current CLI environment
 plus server overrides; a running daemon may have inherited a different environment.
+For bare commands, a server's `PATH` override replaces the inherited search path.
+Use absolute directories in it, or specify a command like `./bin/server` relative to `cwd`.
+HTTP bearer and header variables also honour server overrides. Keep secrets
+in the inherited environment because `--env` values are saved in the config.
 Missing configs use empty defaults. Status succeeds for a determined absent daemon;
 doctor exits 1 for invalid config or failed local prerequisite checks. Environment
 checks show variable names and outcomes, never values.

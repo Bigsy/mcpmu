@@ -24,6 +24,11 @@ with tempfile.TemporaryDirectory(prefix="mu-reload-", dir="/tmp") as directory:
                 "tools": [{"name": "ping", "description": "Ping. Return a result.", "inputSchema": {"type": "object"}}],
                 "echoToolCalls": True, "requestLogPath": str(root / (name + ".log"))})}}
 
+    # Only server a relies on the configured PATH. Both doctor and serve
+    # must find it even though the parent PATH lacks this temporary directory.
+    cfg["servers"]["a"]["command"] = os.path.basename(fake)
+    cfg["servers"]["a"]["env"]["PATH"] = os.path.dirname(fake)
+
     def save():
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(cfg))
@@ -86,7 +91,12 @@ with tempfile.TemporaryDirectory(prefix="mu-reload-", dir="/tmp") as directory:
             assert starts("a") == starts("b") == 1
             cfg["namespaces"]["work"]["compression"] = "medium"
             cfg["servers"]["a"]["deniedTools"] = ["ping"]
+            cfg["toolPermissions"] = [{"namespace": "work", "server": "a", "toolName": "ping", "enabled": True}]
             save()
+            result = subprocess.run([binary, "permission", "list", "work", "--json", "--config", str(path)],
+                                    env=env, text=True, capture_output=True, timeout=6, check=True)
+            rule, = json.loads(result.stdout)["permissions"]
+            assert rule["permission"] == "allow" and rule["effectivePermission"] == "deny", rule
             until(lambda: call("tools/list"), lambda r: any(t["name"] == "invoke_tool" for t in r.get("result", {}).get("tools", [])))
             assert "error" in call("tools/call", {"name": "invoke_tool", "arguments": {"tool": "a.ping", "input": {}}})
             assert starts("a") == starts("b") == 1, "metadata edit restarted an upstream"

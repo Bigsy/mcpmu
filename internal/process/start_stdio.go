@@ -26,7 +26,13 @@ func (s *Supervisor) startStdio(ctx context.Context, id InstanceID, generation u
 	// managed by Handle.Stop() (SIGTERM → SIGKILL). Tying the process to
 	// a caller context would kill it when short-lived contexts (like the
 	// tools/list grace period) expire.
-	cmd := exec.Command(srv.Command, srv.Args...)
+	path, err := ResolveExecutable(srv)
+	if err != nil {
+		s.emitStatus(name, events.StateError, 0, nil, err.Error())
+		return nil, fmt.Errorf("start process: %w", err)
+	}
+	cmd := exec.Command(path, srv.Args...)
+	cmd.Args[0] = srv.Command
 	configureProcessGroup(cmd)
 
 	// Set working directory

@@ -141,8 +141,10 @@ func (s *KeyringStore) List() ([]*Credential, error) {
 
 // loadIndex reads the list of stored server URLs (caller must hold lock).
 func (s *KeyringStore) loadIndex() ([]string, error) {
-	data, err := keyring.Get(keyringService, keyringIndexKey)
+	data, err := readKeyringValue(keyringIndexKey)
 	if err != nil {
+		// Only a missing index is empty. A wrapped ErrNotFound means a
+		// referenced chunk is missing; never overwrite that index.
 		if err == keyring.ErrNotFound {
 			return []string{}, nil
 		}
@@ -168,7 +170,7 @@ func (s *KeyringStore) saveIndex(urls []string) error {
 		return fmt.Errorf("marshal index: %w", err)
 	}
 
-	if err := keyring.Set(keyringService, keyringIndexKey, string(data)); err != nil {
+	if err := writeKeyringValue(keyringIndexKey, string(data)); err != nil {
 		return fmt.Errorf("keyring set index: %w", err)
 	}
 

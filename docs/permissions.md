@@ -90,6 +90,14 @@ mcpmu permission list work --json
 mcpmu server denied-tools filesystem --json
 ```
 
+`permission list` shows each explicit namespace rule and its effective policy.
+For example, an allow rule for a globally denied tool reads `allow` under
+`CONFIGURED` and `deny` under `EFFECTIVE`. The allow rule takes effect if
+you remove the global deny. The JSON fields are `permission`,
+`effectivePermission` and, for denials, `reason`. Use `server denied-tools`
+for the full global list, including tools without a namespace rule.
+These checks do not establish whether a server is assigned, enabled or online.
+
 Permissions can also be edited from the terminal UI and browser UI. Serve mode
 hot-reloads configuration changes, so clients do not need an mcpmu restart.
 

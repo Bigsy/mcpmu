@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/Bigsy/mcpmu/internal/config"
 	"github.com/Bigsy/mcpmu/internal/daemon"
+	"github.com/Bigsy/mcpmu/internal/process"
 	"github.com/spf13/cobra"
 )
 
@@ -153,13 +153,6 @@ func collectDiagnostics(ctx context.Context, doctor bool) (diagnosticReport, err
 			r.Checks = append(r.Checks, diagnosticCheck{entry.Name, kind, name, ok})
 			failed = failed || !ok
 		}
-		env := func(name string) (string, bool) {
-			if value, ok := srv.Env[name]; ok {
-				return value, value != ""
-			}
-			value, ok := os.LookupEnv(name)
-			return value, ok && value != ""
-		}
 		cwd := srv.Cwd
 		if cwd == "" {
 			cwd, _ = os.Getwd()
@@ -167,8 +160,8 @@ func collectDiagnostics(ctx context.Context, doctor bool) (diagnosticReport, err
 		if !srv.IsHTTP() {
 			info, e := os.Stat(cwd)
 			check("working_directory", "", e == nil && info.IsDir())
-			searchPath, _ := env("PATH")
-			check("executable", "", diagnosticExecutable(srv.Command, cwd, searchPath))
+			_, err := process.ResolveExecutable(srv)
+			check("executable", "", err == nil)
 		}
 		names := []string{}
 		if srv.BearerTokenEnvVar != "" {
@@ -180,32 +173,11 @@ func collectDiagnostics(ctx context.Context, doctor bool) (diagnosticReport, err
 		slices.Sort(names)
 		names = slices.Compact(names)
 		for _, name := range names {
-			_, ok := env(name)
-			check("environment", name, ok)
+			check("environment", name, process.ServerEnv(srv, name) != "")
 		}
 	}
 	if failed {
 		return r, errors.New("local prerequisite checks failed; correct the failed checks above")
 	}
 	return r, nil
-}
-
-// Check executable permission without running a command or changing process cwd.
-func diagnosticExecutable(command, cwd, searchPath string) bool {
-	executable := func(path string) bool {
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(cwd, path)
-		}
-		info, err := os.Stat(path)
-		return err == nil && !info.IsDir() && (runtime.GOOS == "windows" || info.Mode()&0111 != 0)
-	}
-	if strings.ContainsAny(command, "/\\") {
-		return executable(command)
-	}
-	for _, dir := range filepath.SplitList(searchPath) {
-		if executable(filepath.Join(dir, command)) {
-			return true
-		}
-	}
-	return false
 }

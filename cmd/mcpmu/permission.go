@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Bigsy/mcpmu/internal/config"
+	"github.com/Bigsy/mcpmu/internal/server"
 	"github.com/spf13/cobra"
 )
 
@@ -70,6 +71,7 @@ func runPermissionSet(cmd *cobra.Command, args []string) error {
 	}
 
 	toolName := normalizeToolName(toolNameRaw, serverName)
+	var override string
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
 		// Lookup namespace by name
@@ -85,12 +87,19 @@ func runPermissionSet(cmd *cobra.Command, args []string) error {
 		if err := cfg.SetToolPermission(namespaceName, serverName, toolName, enabled); err != nil {
 			return err
 		}
+		if enabled {
+			_, override = server.IsToolAllowed(cfg, namespaceName, serverName, toolName)
+		}
 
 		return nil
 	}); err != nil {
 		return err
 	}
 
+	if override != "" {
+		fmt.Printf("Saved allow rule for %s.%s in namespace %q. The tool remains denied (%s).\n", serverName, toolName, namespaceName, override)
+		return nil
+	}
 	permission := "allowed"
 	if !enabled {
 		permission = "denied"
@@ -164,7 +173,7 @@ var (
 var permissionListCmd = &cobra.Command{
 	Use:   "list <namespace>",
 	Short: "List tool permissions for a namespace",
-	Long: `List all tool permissions for a namespace.
+	Long: `Show namespace rules and their effective permissions after global denies.
 
 By default, outputs a human-readable table. Use --json for machine-readable output.
 
@@ -203,38 +212,41 @@ func runPermissionList(cmd *cobra.Command, args []string) error {
 		return permissions[i].ToolName < permissions[j].ToolName
 	})
 
-	if permissionListJSON {
-		return outputPermissionsJSON(namespaceName, &ns, permissions)
+	views := make([]permissionView, 0, len(permissions))
+	for _, p := range permissions {
+		allowed, reason := server.IsToolAllowed(cfg, namespaceName, p.Server, p.ToolName)
+		views = append(views, permissionView{
+			Server: p.Server, Tool: p.ToolName, Permission: permissionLabel(p.Enabled),
+			EffectivePermission: permissionLabel(allowed), Reason: reason,
+		})
 	}
-	return outputPermissionsTable(namespaceName, &ns, permissions)
+	if permissionListJSON {
+		return outputPermissionsJSON(namespaceName, &ns, views)
+	}
+	return outputPermissionsTable(namespaceName, &ns, views)
 }
 
-func outputPermissionsJSON(namespaceName string, ns *config.NamespaceConfig, permissions []config.ToolPermission) error {
-	type permissionView struct {
-		Server     string `json:"server"`
-		Tool       string `json:"tool"`
-		Permission string `json:"permission"`
-	}
+type permissionView struct {
+	Server              string `json:"server"`
+	Tool                string `json:"tool"`
+	Permission          string `json:"permission"` // configured namespace rule, retained for existing clients
+	EffectivePermission string `json:"effectivePermission"`
+	Reason              string `json:"reason,omitempty"`
+}
 
+func permissionLabel(allowed bool) string {
+	if allowed {
+		return "allow"
+	}
+	return "deny"
+}
+
+func outputPermissionsJSON(namespaceName string, ns *config.NamespaceConfig, permissions []permissionView) error {
 	type resultView struct {
 		Namespace      string            `json:"namespace"`
 		DenyByDefault  bool              `json:"denyByDefault"`
 		ServerDefaults map[string]string `json:"serverDefaults,omitempty"`
 		Permissions    []permissionView  `json:"permissions"`
-	}
-
-	views := make([]permissionView, len(permissions))
-	for i, p := range permissions {
-		perm := "allow"
-		if !p.Enabled {
-			perm = "deny"
-		}
-
-		views[i] = permissionView{
-			Server:     p.Server,
-			Tool:       p.ToolName,
-			Permission: perm,
-		}
 	}
 
 	var serverDefaults map[string]string
@@ -253,7 +265,7 @@ func outputPermissionsJSON(namespaceName string, ns *config.NamespaceConfig, per
 		Namespace:      namespaceName,
 		DenyByDefault:  ns.DenyByDefault,
 		ServerDefaults: serverDefaults,
-		Permissions:    views,
+		Permissions:    permissions,
 	}
 
 	data, err := json.MarshalIndent(result, "", "  ")
@@ -264,7 +276,7 @@ func outputPermissionsJSON(namespaceName string, ns *config.NamespaceConfig, per
 	return nil
 }
 
-func outputPermissionsTable(namespaceName string, ns *config.NamespaceConfig, permissions []config.ToolPermission) error {
+func outputPermissionsTable(namespaceName string, ns *config.NamespaceConfig, permissions []permissionView) error {
 	// Print namespace info
 	denyDefault := "no"
 	if ns.DenyByDefault {
@@ -304,24 +316,19 @@ func outputPermissionsTable(namespaceName string, ns *config.NamespaceConfig, pe
 		if len(p.Server) > serverWidth {
 			serverWidth = len(p.Server)
 		}
-		if len(p.ToolName) > toolWidth {
-			toolWidth = len(p.ToolName)
+		if len(p.Tool) > toolWidth {
+			toolWidth = len(p.Tool)
 		}
 	}
 
-	// Print header
-	fmt.Printf("%-*s  %-*s  %s\n", serverWidth, "SERVER", toolWidth, "TOOL", "PERMISSION")
-
-	// Print permissions
+	fmt.Printf("%-*s  %-*s  %-10s  %s\n", serverWidth, "SERVER", toolWidth, "TOOL", "CONFIGURED", "EFFECTIVE")
 	for _, p := range permissions {
-		perm := "allow"
-		if !p.Enabled {
-			perm = "deny"
+		effective := p.EffectivePermission
+		if p.Reason != "" {
+			effective += " (" + p.Reason + ")"
 		}
-
-		fmt.Printf("%-*s  %-*s  %s\n", serverWidth, p.Server, toolWidth, p.ToolName, perm)
+		fmt.Printf("%-*s  %-*s  %-10s  %s\n", serverWidth, p.Server, toolWidth, p.Tool, p.Permission, effective)
 	}
-
 	return nil
 }
 
@@ -337,7 +344,7 @@ var permissionSetServerDefaultCmd = &cobra.Command{
 When set, this overrides the namespace's deny-by-default setting for tools
 from the specified server. Explicit tool permissions still take priority.
 
-Resolution order: explicit tool permission > server default > namespace default > allow
+Resolution order: global deny > explicit tool permission > server default > namespace default > allow
 
 Examples:
   mcpmu permission set-server-default work grafana deny

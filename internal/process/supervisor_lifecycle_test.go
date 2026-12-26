@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -497,5 +498,30 @@ func TestStatesContainSequence(t *testing.T) {
 				t.Errorf("StatesContainSequence() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestSupervisor_StdioServerPATH(t *testing.T) {
+	testutil.SetupTestHome(t)
+	bus := events.NewBus()
+	defer bus.Close()
+	supervisor := process.NewSupervisor(bus)
+	defer supervisor.StopAll()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeServerConfig(t, "local", mcptest.DefaultConfig())
+	srv.Command = filepath.Base(exe)
+	srv.Env["PATH"] = filepath.Dir(exe)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	handle, err := supervisor.Start(ctx, "local", srv)
+	if err != nil {
+		t.Fatalf("start using per-server PATH: %v", err)
+	}
+	if err := handle.WaitForTools(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -264,3 +264,32 @@ func TestSupervisor_ConcurrentUseAfterExternalLoginSharesRetry(t *testing.T) {
 		t.Fatalf("supervisor did not retain winning authenticated handle %p", winner)
 	}
 }
+
+func TestSupervisor_HTTPServerEnv(t *testing.T) {
+	fixture := newNeedsLoginHTTPFixture(t, "server")
+	supervisor := newNeedsLoginSupervisor(t)
+	t.Setenv("MCPMU_TEST_TOKEN", "parent")
+	t.Setenv("MCPMU_TEST_HEADER", "parent")
+	srv := config.ServerConfig{
+		URL:               fixture.server.URL + "/mcp",
+		BearerTokenEnvVar: "MCPMU_TEST_TOKEN",
+		EnvHTTPHeaders:    map[string]string{"X-Config-Version": "MCPMU_TEST_HEADER"},
+		Env:               map[string]string{"MCPMU_TEST_TOKEN": needsLoginTestToken, "MCPMU_TEST_HEADER": "server"},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	handle, err := supervisor.Start(ctx, "remote", srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle.WaitForTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.authorizedInits.Load() != 1 || fixture.badConfigHeader.Load() {
+		t.Fatal("expected server overrides for both bearer and custom header")
+	}
+	srv.Env = map[string]string{"MCPMU_TEST_TOKEN": ""}
+	if _, err := supervisor.Start(ctx, "empty", srv); err == nil {
+		t.Fatal("empty override should suppress the inherited token")
+	}
+}

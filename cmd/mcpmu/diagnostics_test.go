@@ -54,22 +54,6 @@ func TestDiagnosticsReadOnly(t *testing.T) {
 	}
 }
 
-func TestDiagnosticExecutable(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "fixture")
-	if err := os.WriteFile(path, []byte("do not execute"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, command := range []string{"./fixture", path, "fixture"} {
-		if !diagnosticExecutable(command, dir, dir) {
-			t.Errorf("not found: %s", command)
-		}
-	}
-	if diagnosticExecutable("absent", dir, dir) {
-		t.Fatal("found absent command")
-	}
-}
-
 func TestDoctorEnvironmentAndRedaction(t *testing.T) {
 	dir := t.TempDir()
 	old := configPath
@@ -145,5 +129,28 @@ func TestStatusListsClientFeatures(t *testing.T) {
 	encoded, _ := json.Marshal(r)
 	if !strings.Contains(string(encoded), `"clientFeatures":[{"server":"browser","features":["elicitation"],"shared":false}]`) {
 		t.Errorf("JSON report = %s", encoded)
+	}
+}
+
+func TestDoctorExecutable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcpmu-fixture")
+	if err := os.WriteFile(path, []byte("do not execute"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := configPath
+	configPath = filepath.Join(dir, "config.json")
+	defer func() { configPath = old }()
+	cfg := config.NewConfig()
+	for _, command := range []string{"./mcpmu-fixture", path, "mcpmu-fixture", "absent"} {
+		cfg.Servers["local"] = config.ServerConfig{Command: command, Cwd: dir, Env: map[string]string{"PATH": dir}}
+		if err := config.SaveTo(cfg, configPath); err != nil {
+			t.Fatal(err)
+		}
+		r, err := collectDiagnostics(t.Context(), true)
+		want := command != "absent"
+		if len(r.Checks) != 2 || r.Checks[1].Kind != "executable" || r.Checks[1].OK != want || (err == nil) != want {
+			t.Fatalf("command %q: checks=%+v, err=%v", command, r.Checks, err)
+		}
 	}
 }

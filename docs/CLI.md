@@ -17,6 +17,11 @@ the daemon setting, availability, build compatibility when known, and the daemon
 running instance names. It does not inspect isolated or dedicated HTTP serves.
 Doctor additionally checks local stdio executables, working directories and
 referenced bearer/header environment variables, respecting server overrides.
+For a bare command, an explicit server `PATH` replaces the inherited search
+path. Only absolute directories in the override are searched. An empty
+override disables the search. Use `./bin/server` with `--cwd` for a relative
+executable. For HTTP, an empty override suppresses the inherited value.
+Store secrets in the process environment since `--env` writes values to disk.
 Neither command starts a daemon/upstream, writes config, repairs runtime files,
 queries credentials or performs OAuth. The daemon may have inherited a different
 environment. TUI/web statuses refer only to their own management session.
@@ -69,7 +74,7 @@ mcpmu rename <old-name> <new-name>
 - `--oauth-client-id` — pre-registered OAuth client ID (skips dynamic registration)
 - `--oauth-callback-port` — OAuth callback port (1-65535)
 - `--header` — custom HTTP header in `Name: Value` form, repeatable. Applied to every request. Stored verbatim in config.
-- `--env-header` — HTTP header sourced from an env var, `Name: ENV_VAR` form, repeatable. Value is read from the named env var at request time, so secrets stay out of the config file.
+- `--env-header` — HTTP header sourced from an env var, `Name: ENV_VAR` form, repeatable. The server resolves the variable when connecting.
 
 Note: `--bearer-env` and OAuth flags are mutually exclusive. `--header` and `--env-header` are orthogonal — they stack on top of any auth mode (useful for Cloudflare Access in front of an OAuth server). A header name cannot appear in both flags.
 
@@ -404,6 +409,10 @@ mcpmu permission unset <namespace> <server> <tool>
 mcpmu permission set-server-default <namespace> <server> <deny|allow>
 mcpmu permission unset-server-default <namespace> <server>
 ```
+
+For each explicit namespace rule, `list --json` retains the configured
+`permission` and adds `effectivePermission` and a `reason` for denials.
+See [Inspect permissions](permissions.md#inspect-permissions).
 
 ## Configuration
 
