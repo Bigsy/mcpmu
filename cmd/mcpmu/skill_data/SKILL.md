@@ -271,7 +271,7 @@ mcpmu namespace assign <namespace> <server>
 mcpmu namespace unassign <namespace> <server>
 mcpmu namespace default <name>
 mcpmu namespace rename <old> <new>
-mcpmu namespace set-deny-default <namespace> <true|false>
+mcpmu namespace set-deny-default <namespace> <true|false|deny|allow>
 mcpmu namespace set-compression <namespace> <level|off>
 ```
 

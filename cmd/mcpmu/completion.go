@@ -1,7 +1,8 @@
 package main
 
 import (
-	"sort"
+	"maps"
+	"slices"
 
 	"github.com/Bigsy/mcpmu/internal/config"
 	"github.com/spf13/cobra"
@@ -25,38 +26,35 @@ func init() {
 	namespaceAssignCmd.ValidArgsFunction = completeNamespaceThenServer
 	namespaceUnassignCmd.ValidArgsFunction = completeNamespaceThenServer
 
-	// Namespace set-deny-default (namespace + true/false)
-	namespaceSetDenyDefaultCmd.ValidArgsFunction = completeNamespaceThenBool
+	namespaceSetDenyDefaultCmd.ValidArgsFunction = completeNamespaceThen([]string{"true", "false", "deny", "allow"})
+	namespaceSetCompressionCmd.ValidArgsFunction = completeNamespaceThen(compressionChoices())
 
 	// Permission commands
 	permissionListCmd.ValidArgsFunction = completeNamespaceNames
 	permissionSetCmd.ValidArgsFunction = completePermissionSetArgs
-	permissionUnsetCmd.ValidArgsFunction = completePermissionUnsetArgs
+	permissionUnsetCmd.ValidArgsFunction = completeNamespaceThenServer
 	permissionSetServerDefaultCmd.ValidArgsFunction = completePermissionServerDefaultArgs
 	permissionUnsetServerDefaultCmd.ValidArgsFunction = completeNamespaceThenServer
+}
 
-	// Flag completions
-	_ = serveCmd.RegisterFlagCompletionFunc("namespace", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return namespaceNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	})
-	_ = serveCmd.RegisterFlagCompletionFunc("log-level", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return []string{"debug", "info", "warn", "error"}, cobra.ShellCompDirectiveNoFileComp
-	})
+// Register only after the command defines its flags. Cobra rejects unknown
+// flags, so doing this in completion.go's init silently lost serve completions.
+func registerCompressionCompletion(cmd *cobra.Command) {
+	cobra.CheckErr(cmd.RegisterFlagCompletionFunc("compress", cobra.FixedCompletions(compressionChoices(), cobra.ShellCompDirectiveNoFileComp)))
+}
+
+func compressionChoices() []string {
+	choices := []string{"off"}
+	for _, level := range config.CompressionLevels {
+		choices = append(choices, string(level))
+	}
+	return choices
 }
 
 // loadConfigForCompletion loads config silently for shell completion.
 func loadConfigForCompletion(cmd *cobra.Command) *config.Config {
 	cfgPath, _ := cmd.Root().PersistentFlags().GetString("config")
-	var cfg *config.Config
-	var err error
-	if cfgPath != "" {
-		cfg, err = config.LoadFrom(cfgPath)
-	} else {
-		cfg, err = config.Load()
-	}
-	if err != nil {
-		return nil
-	}
+	cfg, _ := loadConfig(cfgPath)
 	return cfg
 }
 
@@ -65,13 +63,7 @@ func serverNames(cmd *cobra.Command) []string {
 	if cfg == nil {
 		return nil
 	}
-	entries := cfg.ServerEntries()
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	names := make([]string, len(entries))
-	for i, e := range entries {
-		names[i] = e.Name
-	}
-	return names
+	return slices.Sorted(maps.Keys(cfg.Servers))
 }
 
 func httpServerNames(cmd *cobra.Command) []string {
@@ -79,14 +71,13 @@ func httpServerNames(cmd *cobra.Command) []string {
 	if cfg == nil {
 		return nil
 	}
-	entries := cfg.ServerEntries()
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	var names []string
-	for _, e := range entries {
-		if e.Config.IsHTTP() {
-			names = append(names, e.Name)
+	for name, srv := range cfg.Servers {
+		if srv.IsHTTP() {
+			names = append(names, name)
 		}
 	}
+	slices.Sort(names)
 	return names
 }
 
@@ -95,13 +86,7 @@ func namespaceNames(cmd *cobra.Command) []string {
 	if cfg == nil {
 		return nil
 	}
-	entries := cfg.NamespaceEntries()
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
-	names := make([]string, len(entries))
-	for i, e := range entries {
-		names[i] = e.Name
-	}
-	return names
+	return slices.Sorted(maps.Keys(cfg.Namespaces))
 }
 
 // completeServerNames completes server names for the first argument.
@@ -140,57 +125,25 @@ func completeNamespaceThenServer(cmd *cobra.Command, args []string, toComplete s
 	}
 }
 
-// completeNamespaceThenBool completes namespace (arg 0) then true/false (arg 1).
-func completeNamespaceThenBool(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	switch len(args) {
-	case 0:
-		return namespaceNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	case 1:
-		return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp
-	default:
-		return nil, cobra.ShellCompDirectiveNoFileComp
+func completeNamespaceThen(choices []string) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if len(args) == 1 {
+			return choices, cobra.ShellCompDirectiveNoFileComp
+		}
+		return completeNamespaceNames(cmd, args, toComplete)
 	}
 }
 
-// completePermissionSetArgs completes: namespace, server, (no tool completion), allow/deny.
 func completePermissionSetArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	switch len(args) {
-	case 0:
-		return namespaceNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	case 1:
-		return serverNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	case 2:
-		// Tool names would require starting the server; skip.
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	case 3:
+	if len(args) == 3 {
 		return []string{"allow", "deny"}, cobra.ShellCompDirectiveNoFileComp
-	default:
-		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	return completeNamespaceThenServer(cmd, args, toComplete)
 }
 
-// completePermissionUnsetArgs completes: namespace, server (tool can't be completed).
-func completePermissionUnsetArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	switch len(args) {
-	case 0:
-		return namespaceNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	case 1:
-		return serverNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	default:
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-}
-
-// completePermissionServerDefaultArgs completes: namespace, server, deny/allow.
 func completePermissionServerDefaultArgs(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	switch len(args) {
-	case 0:
-		return namespaceNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	case 1:
-		return serverNames(cmd), cobra.ShellCompDirectiveNoFileComp
-	case 2:
+	if len(args) == 2 {
 		return []string{"deny", "allow"}, cobra.ShellCompDirectiveNoFileComp
-	default:
-		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	return completeNamespaceThenServer(cmd, args, toComplete)
 }

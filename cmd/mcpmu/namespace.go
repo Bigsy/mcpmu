@@ -69,15 +69,7 @@ func runNamespaceAdd(cmd *cobra.Command, args []string) error {
 	name := args[0]
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		ns := config.NamespaceConfig{
-			Description: namespaceAddDescription,
-		}
-
-		if err := cfg.AddNamespace(name, ns); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.AddNamespace(name, config.NamespaceConfig{Description: namespaceAddDescription})
 	}); err != nil {
 		return err
 	}
@@ -294,29 +286,12 @@ Examples:
 	RunE: runNamespaceAssign,
 }
 
-func init() {
-}
-
 func runNamespaceAssign(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
 	serverName := args[1]
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		// Lookup namespace by name
-		if err := requireNamespace(cfg, namespaceName); err != nil {
-			return err
-		}
-
-		// Lookup server by name
-		if err := requireServer(cfg, serverName); err != nil {
-			return err
-		}
-
-		if err := cfg.AssignServerToNamespace(namespaceName, serverName); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.AssignServerToNamespace(namespaceName, serverName)
 	}); err != nil {
 		return err
 	}
@@ -342,29 +317,19 @@ Examples:
 	RunE: runNamespaceUnassign,
 }
 
-func init() {
-}
-
 func runNamespaceUnassign(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
 	serverName := args[1]
 
 	if err := mutateConfig(configPath, func(cfg *config.Config) error {
-		// Lookup namespace by name
+		// Keep the CLI's existing error for an unknown server.
 		if err := requireNamespace(cfg, namespaceName); err != nil {
 			return err
 		}
-
-		// Lookup server by name (optional - might want to unassign even if server was removed)
 		if err := requireServer(cfg, serverName); err != nil {
 			return err
 		}
-
-		if err := cfg.UnassignServerFromNamespace(namespaceName, serverName); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.UnassignServerFromNamespace(namespaceName, serverName)
 	}); err != nil {
 		return err
 	}
@@ -388,9 +353,6 @@ Examples:
   mcpmu namespace default development`,
 	Args: cobra.ExactArgs(1),
 	RunE: runNamespaceDefault,
-}
-
-func init() {
 }
 
 func runNamespaceDefault(cmd *cobra.Command, args []string) error {
@@ -418,12 +380,12 @@ func runNamespaceDefault(cmd *cobra.Command, args []string) error {
 // ============================================================================
 
 var namespaceSetDenyDefaultCmd = &cobra.Command{
-	Use:   "set-deny-default <namespace> <true|false>",
+	Use:   "set-deny-default <namespace> <true|false|deny|allow>",
 	Short: "Set whether unconfigured tools are denied",
 	Long: `Set the deny-by-default setting for a namespace.
 
-When set to true, tools without explicit permission are denied.
-When set to false (default), tools without explicit permission are allowed.
+Use true or deny to deny unconfigured tools, false or allow to allow them.
+Server defaults and explicit tool rules take precedence over this fallback.
 
 Examples:
   mcpmu namespace set-deny-default production true
@@ -432,13 +394,9 @@ Examples:
 	RunE: runNamespaceSetDenyDefault,
 }
 
-func init() {
-}
-
 func runNamespaceSetDenyDefault(cmd *cobra.Command, args []string) error {
 	namespaceName := args[0]
-	// "true"/"deny" turn deny-by-default on.
-	denyByDefault, err := parseBool(args[1])
+	denyByDefault, err := parseDenyDefault(args[1])
 	if err != nil {
 		return err
 	}
@@ -452,11 +410,7 @@ func runNamespaceSetDenyDefault(cmd *cobra.Command, args []string) error {
 
 		ns.DenyByDefault = denyByDefault
 
-		if err := cfg.UpdateNamespace(namespaceName, ns); err != nil {
-			return err
-		}
-
-		return nil
+		return cfg.UpdateNamespace(namespaceName, ns)
 	}); err != nil {
 		return err
 	}

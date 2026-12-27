@@ -69,8 +69,8 @@ mcpmu -c /path/to/work.json backup list
 
 Each edit through mcpmu saves the previous valid file in a sibling directory
 named after the resolved config, for example `config.json.backups/`.
-mcpmu keeps the five newest snapshots. First creation, rejected edits and
-external file edits do not create snapshots. List output is newest first and
+mcpmu keeps the five newest snapshots. First creation, rejected edits, unchanged
+saves and external file edits do not create snapshots. List output is newest first and
 includes only UTC-based IDs and timestamps. The directory is private (0700)
 and files use 0600 on Unix. **Inline secrets are copied too**, even when
 a later edit removes them. Metrics, keyring items and tool caches are separate.
@@ -319,10 +319,15 @@ mcpmu namespace remove <name> [--yes]
 mcpmu namespace assign <namespace> <server>
 mcpmu namespace unassign <namespace> <server>
 mcpmu namespace default <name>
-mcpmu namespace set-deny-default <namespace> <true|false>
+mcpmu namespace set-deny-default <namespace> <true|false|deny|allow>
 mcpmu namespace set-compression <namespace> <level|off>
 mcpmu namespace rename <old-name> <new-name>
 ```
+
+For `set-deny-default`, `deny` means `true` and `allow` means `false`.
+Earlier builds interpreted those two words backwards. If you used them,
+check `mcpmu namespace list` and reapply the intended policy. Existing
+configurations are unchanged by the upgrade.
 
 `set-compression` stores a serve-mode compressed-tool-surface level on the
 namespace (`low`, `medium`, `high`, `max`; `off` clears it) — serve sessions on

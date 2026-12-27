@@ -131,8 +131,9 @@ browse the official registry, test a server and edit tool permissions.
 ### Restore an earlier configuration
 
 mcpmu keeps the five previous valid configurations beside the active file
-when you edit through the CLI, TUI or web UI. Backups contain any inline
-secrets. Keep the backup directory private.
+when you edit through the CLI, TUI or web UI. Repeating an edit that leaves
+the configuration unchanged preserves all five backup slots. Backups contain
+any inline secrets. Keep the backup directory private.
 
 ```bash
 mcpmu backup list

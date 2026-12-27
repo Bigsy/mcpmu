@@ -781,24 +781,14 @@ func TestCompress_ListingChangesAfterDiscovery(t *testing.T) {
 		t.Skip("Skipping integration test in short mode")
 	}
 
-	enabled := true
 	cfg := &config.Config{
 		SchemaVersion: 1,
 		Servers: map[string]config.ServerConfig{
 			"fast-srv": fakeUpstream(`{"tools":[{"name":"fast_tool","description":"Fast tool"}]}`),
-			"slow-srv": {
-				Kind:    config.ServerKindStdio,
-				Enabled: &enabled,
-				Command: os.Args[0],
-				Args:    []string{"-test.run=TestHelperProcess", "--"},
-				Env: map[string]string{
-					"GO_WANT_HELPER_PROCESS": "1",
-					// 400ms init delay — exceeds the 100ms grace period below.
-					"FAKE_MCP_CFG": `{"tools":[{"name":"slow_tool","description":"Slow tool"}],"delays":{"initialize":400000000}}`,
-				},
-			},
+			"slow-srv": fakeUpstream(`{"tools":[{"name":"slow_tool","description":"Slow tool"}]}`),
 		},
 	}
+	releaseSlow := gateStartup(t, cfg, "slow-srv")
 
 	stdinReader, stdinWriter, err := os.Pipe()
 	if err != nil {
@@ -827,6 +817,12 @@ func TestCompress_ListingChangesAfterDiscovery(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
+	}
+	// Start with a verified catalog and hold the straggler until the
+	// first wrapper description has actually reached the client.
+	if _, err := srv.currentAggregator().DiscoverServer(t.Context(), "fast-srv"); err != nil {
+		srv.shutdown()
+		t.Fatal(err)
 	}
 	srv.listToolsGracePeriod = 100 * time.Millisecond
 
@@ -884,6 +880,7 @@ func TestCompress_ListingChangesAfterDiscovery(t *testing.T) {
 	}
 
 	// Background discovery completes and notifies.
+	releaseSlow()
 	notifLine := readLine()
 	var notif struct {
 		Method string `json:"method"`

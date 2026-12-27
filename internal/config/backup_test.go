@@ -130,3 +130,37 @@ func TestBackupPathAndValidation(t *testing.T) {
 		t.Error("restore changed active config")
 	}
 }
+
+func TestRepeatedEditPreservesHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	// Keep the original formatting and unknown fields when there is no change.
+	data := []byte(`{"servers":{"demo":{"command":"echo","deniedTools":["delete"]}},"custom":true}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	deny := func(cfg *Config) error { return cfg.DenyTool("demo", "delete") }
+	if _, err := Mutate(path, deny); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(data, got) {
+		t.Fatalf("no-op edit rewrote config: %s, %v", got, err)
+	}
+	if _, err := Mutate(path, func(c *Config) error { return c.DenyTool("demo", "write") }); err != nil {
+		t.Fatal(err)
+	}
+	for range backupLimit + 1 {
+		if _, err := Mutate(path, deny); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := ListBackups(path)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("wanted one real edit in history, got %v, %v", history, err)
+	}
+	if err := RestoreBackup(path, history[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(data, got) {
+		t.Fatalf("lost original snapshot: %s, %v", got, err)
+	}
+}

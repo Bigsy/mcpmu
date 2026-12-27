@@ -43,6 +43,8 @@ func init() {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Include the client-facing tool definitions in JSON")
 	cmd.Flags().StringVar(&compress, "compress", "", "Preview a compression override (off, low, medium, high, max) without saving")
+	cmd.ValidArgsFunction = completeNamespaceNames
+	registerCompressionCompletion(cmd)
 	namespaceCmd.AddCommand(cmd)
 }
 

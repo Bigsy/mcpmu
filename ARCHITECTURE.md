@@ -966,7 +966,10 @@ control protocol and a fallback for installations without a daemon.
 
 **Config mutations**: ordinary edits go through `config.Mutate` / `config.MutateWithCache` (`internal/config/mutate.go`): take the cross-process lock (`config.json.lock`), reload from disk, apply the caller's function, validate, save atomically, and return the saved config for the caller to adopt. CLI, TUI and web all use it — a load→edit→save anywhere else would lose a concurrent writer's update. `RenameServer`, `DeleteServer` and `UpdateServer` (when command/args/URL change) record ToolCache side effects on the `Config`, which `Mutate` applies after the save, so a rename keeps the server's cached tools and a removal drops them regardless of which surface did it. The web `mutateConfig` method is a thin adapter that also serialises on `cfgMu` and swaps `s.cfg`. The form-to-`ServerConfig` merge rules (what an edit preserves — `OAuth.ClientSecret`, omitted `Shared`, `DeniedTools` — and what switching transport clears) live once in `config.BuildServerConfig`, shared by the TUI and web forms.
 
-**Config history**. The mutation lock also covers creation of an atomic
+**Config history**. For an existing file, `MutateWithCache` compares the
+normalized config serialized before and after the edit under the lock.
+Identical results skip the write, timestamp change, backup rotation and
+queued tool-cache operations. The mutation lock also covers creation of an atomic
 snapshot of the previous valid bytes in `<resolved-config>.backups/`.
 Snapshots use UTC timestamp IDs and a five-version retention limit.
 Backup creation failure aborts the write. After a successful save, pruning

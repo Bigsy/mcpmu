@@ -48,10 +48,7 @@ func requireServer(cfg *config.Config, name string) error {
 	return nil
 }
 
-// parseBool is the one boolean parser for CLI positional values. It accepts
-// true/yes/1/allow/on and false/no/0/deny/off, case-insensitively. Every call
-// site states what "true" means there (for example `denyByDefault := !allow`)
-// so the three permission/namespace commands cannot drift apart again.
+// parseBool treats allow as enabled and deny as disabled.
 func parseBool(s string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "true", "yes", "1", "allow", "on":
@@ -60,6 +57,19 @@ func parseBool(s string) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("invalid value %q: expected true/false (also yes/no, allow/deny, on/off)", s)
+}
+
+// parseDenyDefault names the policy directly when given allow/deny.
+// Boolean inputs instead toggle the deny-by-default setting.
+func parseDenyDefault(value string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "deny":
+		return true, nil
+	case "allow":
+		return false, nil
+	default:
+		return parseBool(value)
+	}
 }
 
 // mutateConfig applies fn to the config file at configPath (the default path

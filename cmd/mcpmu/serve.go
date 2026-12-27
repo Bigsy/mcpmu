@@ -82,6 +82,9 @@ func init() {
 	serveCmd.Flags().StringArrayVar(&serveAllowOrigins, "allow-origin", nil, "Extra allowed Origin for --http (repeatable; loopback origins are always allowed)")
 	serveCmd.Flags().DurationVar(&serveSessionIdleTimeout, "session-idle-timeout", httpserve.DefaultSessionIdleTimeout, "Reap --http sessions idle for this long (0 = never)")
 
+	cobra.CheckErr(serveCmd.RegisterFlagCompletionFunc("namespace", completeNamespaceNames))
+	cobra.CheckErr(serveCmd.RegisterFlagCompletionFunc("log-level", cobra.FixedCompletions([]string{"debug", "info", "warn", "error"}, cobra.ShellCompDirectiveNoFileComp)))
+	registerCompressionCompletion(serveCmd)
 	rootCmd.AddCommand(serveCmd)
 }
 

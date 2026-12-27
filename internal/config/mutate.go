@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,10 +71,17 @@ func MutateWithCache(path string, tc *ToolCache, fn func(*Config) error) (*Confi
 	err = flock.WithLock(lockPath, func() error {
 		previous, err := os.ReadFile(lockPath)
 		cfg := NewConfig()
+		var before []byte
 		if err == nil {
 			cfg, err = decodeConfig(previous)
 			if err != nil {
 				return fmt.Errorf("reload config: %w", err)
+			}
+			// Compare the normalized, persisted fields so whitespace, unknown
+			// fields and in-place map edits do not confuse change detection.
+			before, err = json.Marshal(cfg)
+			if err != nil {
+				return fmt.Errorf("snapshot config: %w", err)
 			}
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("reload config: %w", err)
@@ -82,6 +91,18 @@ func MutateWithCache(path string, tc *ToolCache, fn func(*Config) error) (*Confi
 		}
 		if err := cfg.Validate(); err != nil {
 			return Errorf(ErrInvalidInput, "invalid config: %w", err)
+		}
+		if before != nil {
+			after, err := json.Marshal(cfg)
+			if err != nil {
+				return fmt.Errorf("marshal config: %w", err)
+			}
+			if bytes.Equal(before, after) {
+				// No write, reload, backup rotation or transient cache edits.
+				cfg.toolCacheOps = nil
+				saved = cfg
+				return nil
+			}
 		}
 		if err := saveWithBackup(lockPath, previous, func() error { return SaveTo(cfg, lockPath) }); err != nil {
 			return fmt.Errorf("save config: %w", err)
