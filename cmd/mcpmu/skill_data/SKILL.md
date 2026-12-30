@@ -524,7 +524,7 @@ mcpmu web --allow-origin https://mcpmu.example  # behind a reverse proxy
 
 Serve mode records one sample per tool call — server, tool, namespace,
 outcome and latency; never arguments or results by default. Samples flush
-every ~30s to `metrics.json` next to the config. View them on the web UI's
+every ~30s to `metrics.json` under `~/.local/state/mcpmu/`. View them on the web UI's
 **Metrics** page (call counts, error rates, latency, unused tools) or as JSON:
 
 ```bash

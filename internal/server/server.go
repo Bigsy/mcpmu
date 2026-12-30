@@ -52,7 +52,7 @@ type Options struct {
 	SessionOptions
 	Config        *config.Config
 	ConfigPath    string        // Expanded path for hot-reload watching (empty = no watching)
-	PIDTrackerDir string        // Directory for per-owner PID registries (empty = derive from ConfigPath or default)
+	PIDTrackerDir string        // Directory for per-owner PID registries (empty = StateDir of ConfigPath, or of the default config)
 	DebounceDelay time.Duration // Delay before applying config changes (default: 150ms)
 	LogLevel      string
 	Stdin         io.Reader

@@ -16,7 +16,17 @@ import (
 	"github.com/Bigsy/mcpmu/internal/process"
 )
 
-// newMetricsTestServer builds a web server whose config dir holds a seeded
+// metricsPathFor is the file the web server reads for configPath.
+func metricsPathFor(t *testing.T, configPath string) string {
+	t.Helper()
+	path, err := metrics.MetricsPath(configPath)
+	if err != nil {
+		t.Fatalf("metrics path: %v", err)
+	}
+	return path
+}
+
+// newMetricsTestServer builds a web server whose state dir holds a seeded
 // toolcache.json and metrics.json:
 //
 //   - github (ns work): tools create_issue, list_issues, denied_tool
@@ -56,8 +66,7 @@ func newMetricsTestServer(t *testing.T) *Server {
 		t.Fatalf("seed dice tools: %v", err)
 	}
 
-	metricsPath := filepath.Join(dir, "metrics.json")
-	rec := metrics.NewRecorder(metricsPath, 60)
+	rec := metrics.NewRecorder(metricsPathFor(t, configPath), 60)
 	now := time.Now()
 	rec.Record(metrics.CallSample{Time: now, Namespace: "work", Server: "github", Tool: "create_issue", Duration: 812 * time.Millisecond, Outcome: metrics.OutcomeOK})
 	rec.Record(metrics.CallSample{Time: now.AddDate(0, 0, -1), Namespace: "work", Server: "github", Tool: "create_issue", Duration: 400 * time.Millisecond, Outcome: metrics.OutcomeOK})
@@ -341,11 +350,7 @@ func TestServerDetail_UsageSection(t *testing.T) {
 // request re-reads the file.
 func recordCalls(t *testing.T, srv *Server, samples ...metrics.CallSample) {
 	t.Helper()
-	path, err := metrics.MetricsPath(srv.configPath)
-	if err != nil {
-		t.Fatalf("metrics path: %v", err)
-	}
-	rec := metrics.NewRecorder(path, 60)
+	rec := metrics.NewRecorder(metricsPathFor(t, srv.configPath), 60)
 	for _, sample := range samples {
 		rec.Record(sample)
 	}
@@ -490,7 +495,7 @@ func TestMetricsPage_WindowLinksKeepSort(t *testing.T) {
 
 func TestMetricsErrorDetails(t *testing.T) {
 	srv := newMetricsTestServer(t)
-	rec := metrics.NewRecorder(filepath.Join(filepath.Dir(srv.configPath), "metrics.json"), 60)
+	rec := metrics.NewRecorder(metricsPathFor(t, srv.configPath), 60)
 	defer func() { _ = rec.Close() }()
 	for range 51 {
 		rec.Record(metrics.CallSample{Time: time.Now(), Namespace: "work", Server: "github", Tool: "create_issue", Outcome: metrics.OutcomeToolError, ErrorResponse: "<script>alert('upstream')</script>"})

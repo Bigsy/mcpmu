@@ -23,7 +23,7 @@ import (
 const ToolCacheVersion = 2
 
 // ToolCache stores tool definitions and token counts for servers.
-// It is persisted alongside the active config file.
+// It is persisted in the config's machine-local StateDir.
 //
 // Several processes share one file (each `serve` namespace, the web UI, the
 // TUI), so every mutation is a read-merge-write under the cross-process lock:
@@ -66,21 +66,10 @@ type CachedTool struct {
 	TokenCount   int                        `json:"tokenCount"`
 }
 
-// ToolCachePath returns the cache file path beside the resolved active config,
-// so managers and serve processes share it even when the config is a symlink.
+// ToolCachePath returns the cache file path in the config's StateDir, so
+// managers and serve processes share it even when the config is a symlink.
 func ToolCachePath(configPath string) (string, error) {
-	if configPath == "" {
-		var err error
-		configPath, err = ConfigPath()
-		if err != nil {
-			return "", err
-		}
-	}
-	resolved, err := ResolvePath(configPath)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(filepath.Dir(resolved), "toolcache.json"), nil
+	return StateFile(configPath, "toolcache.json")
 }
 
 // NewToolCache creates or loads a tool cache for the given config path.

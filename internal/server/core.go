@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,7 +67,12 @@ func NewCore(opts Options) (*Core, error) {
 
 	pidTrackerDir := opts.PIDTrackerDir
 	if pidTrackerDir == "" && opts.ConfigPath != "" {
-		pidTrackerDir = filepath.Dir(opts.ConfigPath)
+		dir, err := config.StateDir(opts.ConfigPath)
+		if err != nil {
+			bus.Close()
+			return nil, fmt.Errorf("resolve state directory: %w", err)
+		}
+		pidTrackerDir = dir
 	}
 
 	supervisor := process.NewSupervisorWithOptions(bus, process.SupervisorOptions{

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Bigsy/mcpmu/internal/config"
+	"github.com/Bigsy/mcpmu/internal/testutil"
 )
 
 // testBinary is the path to the pre-built binary, set by TestMain.
@@ -41,7 +42,7 @@ func TestMain(m *testing.M) {
 	}
 
 	// Run tests
-	code := m.Run()
+	code := testutil.RunWithIsolatedState(m)
 
 	// Cleanup
 	_ = os.RemoveAll(tmpDir)

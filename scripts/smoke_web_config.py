@@ -2,6 +2,7 @@
 """Exercise web config transactions and cache persistence using only temp files."""
 
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -16,13 +17,16 @@ def run(binary):
     with tempfile.TemporaryDirectory(prefix="mcpmu-smoke-web-config-") as directory:
         root = Path(directory)
         config = root / "config.json"
-        cache = root / "toolcache.json"
+        # Seeded beside the config, where older versions kept it: startup must
+        # carry it over to the state directory and use only that copy.
+        legacy_cache = root / "toolcache.json"
+        state = root / "state"
         config.write_text(json.dumps({
             "schemaVersion": 1,
             "servers": {name: {"command": "echo"} for name in ("alpha", "beta", "removed")},
             "namespaces": {},
         }))
-        cache.write_text(json.dumps({
+        legacy_cache.write_text(json.dumps({
             "version": 2,
             "servers": {name: {"tools": [{"name": "ping", "tokenCount": 1}],
                                "updatedAt": "2026-01-01T00:00:00Z"}
@@ -48,6 +52,8 @@ def run(binary):
                 assert response.status == status, (path, response.status, payload)
                 return json.loads(payload) if payload else None
 
+        legacy_bytes = legacy_cache.read_bytes()
+
         def cache_names():
             return set(json.loads(cache.read_text())["servers"])
 
@@ -55,7 +61,7 @@ def run(binary):
             process = subprocess.Popen([
                 binary, "--config", str(config), "web", "--addr", f"127.0.0.1:{port}",
                 "--token", "smoke-config-token",
-            ], stdout=log, stderr=log)
+            ], stdout=log, stderr=log, env=dict(os.environ, XDG_STATE_HOME=str(state)))
             try:
                 deadline = time.monotonic() + 10
                 while True:
@@ -68,6 +74,7 @@ def run(binary):
                             raise AssertionError("web did not become ready")
                         time.sleep(0.05)
 
+                [cache] = state.rglob("toolcache.json")
                 request("PUT", "/api/servers/alpha", {"enabled": False})
                 assert cache_names() == {"alpha", "beta", "removed"}
                 before = config.read_bytes(), cache.read_bytes()
@@ -86,6 +93,7 @@ def run(binary):
                 assert cache_names() == set(), "empty import left cached tools"
                 request("POST", "/api/servers", {"name": "after", "config": {"command": "echo"}}, status=201)
                 assert "after" in json.loads(config.read_text())["servers"], "empty import left unusable maps"
+                assert legacy_cache.read_bytes() == legacy_bytes, "wrote beside the config"
                 print("web updates/imports maintain config and tool cache")
             finally:
                 process.terminate()

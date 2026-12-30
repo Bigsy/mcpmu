@@ -473,7 +473,11 @@ func TestCompress_MetricsRecording(t *testing.T) {
 		Config: cfg, ConfigPath: configPath, PIDTrackerDir: dir,
 	}, script)
 
-	store, err := metrics.Load(filepath.Join(dir, "metrics.json"))
+	metricsPath, err := metrics.MetricsPath(configPath)
+	if err != nil {
+		t.Fatalf("metrics path: %v", err)
+	}
+	store, err := metrics.Load(metricsPath)
 	if err != nil {
 		t.Fatalf("load metrics: %v", err)
 	}

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Bigsy/mcpmu/internal/config"
 )
 
 const (
@@ -69,16 +71,16 @@ func NewPIDTrackerWithDir(dir string) (*PIDTracker, error) {
 }
 
 // NewPIDTrackerInDir creates a per-owner PID tracker in the given directory.
-// If dir is empty, uses the default ~/.config/mcpmu/ directory.
+// If dir is empty, uses the default config's StateDir.
 // The optional prefix is retained for operator readability; owner identity,
 // rather than manager mode, provides concurrency-safe isolation.
 func NewPIDTrackerInDir(dir, prefix string) (*PIDTracker, error) {
 	if dir == "" {
-		home, err := os.UserHomeDir()
+		var err error
+		dir, err = config.StateDir("")
 		if err != nil {
 			return nil, err
 		}
-		dir = filepath.Join(home, ".config", "mcpmu")
 	}
 
 	if err := os.MkdirAll(dir, 0700); err != nil {

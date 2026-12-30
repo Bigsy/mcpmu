@@ -118,7 +118,7 @@ type SupervisorOptions struct {
 	CredentialStoreMode string
 
 	// PIDTrackerDir overrides the directory used for the PID tracking file.
-	// If empty, the default ~/.config/mcpmu/ directory is used.
+	// If empty, the default config's StateDir is used.
 	PIDTrackerDir string
 
 	// PIDFilePrefix labels this owner process's registry file by manager mode.

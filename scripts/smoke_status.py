@@ -63,7 +63,7 @@ def check_sessions(base, env):
 
 def run(binary, root):
     path = root / "config.json"
-    env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root))
+    env = dict(os.environ, HOME=str(root), XDG_RUNTIME_DIR=str(root), XDG_STATE_HOME=str(root / "state"))
     base = [binary, "--config", str(path)]
     fixture = {"command": sys.executable, "args": [str(Path(__file__).resolve()), "--mock", str(root)],
                "deniedTools": ["delete"]}
@@ -100,7 +100,7 @@ def run(binary, root):
 
     preview = cli("namespace", "preview", "work", "--json")
     assert preview["partial"] and not preview["tools"]
-    assert not (root / "toolcache.json").exists() and path.read_text() == valid
+    assert not list(root.rglob("toolcache.json")) and path.read_text() == valid
     clients = []
     try:
         for name in ("one", "two"):

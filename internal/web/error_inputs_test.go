@@ -3,7 +3,6 @@ package web
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +39,7 @@ func TestErrorInputFormSetting(t *testing.T) {
 
 func TestMetricsInputDisplay(t *testing.T) {
 	srv := newMetricsTestServer(t)
-	rec := metrics.NewRecorder(filepath.Join(filepath.Dir(srv.configPath), "metrics.json"), 60)
+	rec := metrics.NewRecorder(metricsPathFor(t, srv.configPath), 60)
 	defer func() { _ = rec.Close() }()
 	rec.Record(metrics.CallSample{Time: time.Now(), Namespace: "work", Server: "github", Tool: "create_issue", Outcome: metrics.OutcomeError, ErrorInput: json.RawMessage(`{"query":"<script>input</script>","api_key":"input-secret"}`), ErrorResponse: "diagnostic"})
 	if err := rec.Flush(); err != nil {

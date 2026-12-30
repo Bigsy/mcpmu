@@ -1,5 +1,5 @@
 // Package metrics collects per-tool usage counters for serve mode and
-// persists them to a sidecar file (metrics.json) next to the active config.
+// persists them to a sidecar file (metrics.json) in the config's StateDir.
 // Counters are bucketed per (date, namespace, server, tool) and hold call
 // counts, outcome tallies, and a fixed-boundary latency histogram. The
 // error history retains failed responses for 60 days. Successful responses

@@ -11,9 +11,67 @@ import (
 	"time"
 
 	"github.com/Bigsy/mcpmu/internal/config"
+	"github.com/Bigsy/mcpmu/internal/metrics"
 	"github.com/Bigsy/mcpmu/internal/process"
 	"github.com/Bigsy/mcpmu/internal/testutil"
 )
+
+// Configs often live in synced folders, so a serve process must keep its PID
+// registry, tool cache and metrics out of the config's directory.
+func TestRuntimeFilesStayOutOfConfigDir(t *testing.T) {
+	if testing.Short() {
+		t.Skip("subprocess test")
+	}
+	testutil.SetupTestHome(t)
+	cfg := &config.Config{SchemaVersion: 1, Servers: map[string]config.ServerConfig{
+		"browser": fakeServerConfig(t, map[string]any{
+			"tools": []any{map[string]any{"name": "navigate"}},
+		}),
+	}}
+	configDir := t.TempDir()
+	configPath := filepath.Join(configDir, "config.json")
+	if err := config.SaveTo(cfg, configPath); err != nil {
+		t.Fatal(err)
+	}
+	core, err := NewCore(Options{Config: cfg, ConfigPath: configPath})
+	if err != nil {
+		t.Fatalf("NewCore: %v", err)
+	}
+	t.Cleanup(core.Close)
+	session, err := NewSession(core, Options{Config: cfg, Stdin: strings.NewReader(""), Stdout: &synchronizedBuffer{}})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	defer session.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, _, err := session.getOrStartHandle(ctx, "browser"); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	core.currentRecorder().Record(metrics.CallSample{Time: time.Now(), Server: "browser", Tool: "navigate", Outcome: metrics.OutcomeOK})
+	if err := core.currentRecorder().Flush(); err != nil {
+		t.Fatalf("flush metrics: %v", err)
+	}
+
+	stateDir, err := config.StateDir(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"pids-owner-*.json", "metrics.json"} {
+		if found, _ := filepath.Glob(filepath.Join(stateDir, pattern)); len(found) != 1 {
+			t.Errorf("%s in state dir = %v, want one file", pattern, found)
+		}
+	}
+	entries, err := os.ReadDir(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "config.json" {
+			t.Errorf("serve wrote %s beside the config", entry.Name())
+		}
+	}
+}
 
 func TestPrivateServerInstancesAreSessionScoped(t *testing.T) {
 	if testing.Short() {

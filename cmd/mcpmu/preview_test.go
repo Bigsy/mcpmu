@@ -3,12 +3,12 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Bigsy/mcpmu/internal/config"
+	"github.com/Bigsy/mcpmu/internal/metrics"
 	"github.com/Bigsy/mcpmu/internal/server"
 )
 
@@ -76,7 +76,11 @@ func TestNamespacePreview(t *testing.T) {
 	if err != nil || string(after) != string(before) {
 		t.Fatal("preview modified config")
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "metrics.json")); !os.IsNotExist(err) {
+	metricsPath, err := metrics.MetricsPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(metricsPath); !os.IsNotExist(err) {
 		t.Fatal("preview created metrics")
 	}
 }

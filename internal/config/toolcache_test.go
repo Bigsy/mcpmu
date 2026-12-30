@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Bigsy/mcpmu/internal/flock"
 )
 
 func newTestCache(t *testing.T) *ToolCache {
@@ -245,14 +247,25 @@ func TestToolCache_FilePermissions(t *testing.T) {
 	}
 }
 
+// seedCacheFile installs raw bytes as the cache for configPath.
+func seedCacheFile(t *testing.T, configPath, data string) string {
+	t.Helper()
+	path, err := ToolCachePath(configPath)
+	if err != nil {
+		t.Fatalf("ToolCachePath: %v", err)
+	}
+	if err := flock.WriteAtomic(path, []byte(data)); err != nil {
+		t.Fatalf("seed cache: %v", err)
+	}
+	return path
+}
+
 func TestToolCache_VersionMismatch(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
-	cachePath, _ := ToolCachePath(configPath)
 
 	// Write a cache with wrong version
-	data := `{"version":999,"servers":{"srv":{"tools":[{"name":"tool","tokenCount":42}]}}}`
-	_ = os.WriteFile(cachePath, []byte(data), 0600)
+	seedCacheFile(t, configPath, `{"version":999,"servers":{"srv":{"tools":[{"name":"tool","tokenCount":42}]}}}`)
 
 	tc, err := NewToolCache(configPath)
 	if err != nil {
@@ -271,12 +284,7 @@ func TestToolCache_VersionMismatch(t *testing.T) {
 func TestToolCache_DiscardsVersion1AndRegeneratesAtVersion2(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
-	cachePath, _ := ToolCachePath(configPath)
-
-	legacy := `{"version":1,"servers":{"srv":{"tools":[{"name":"tool","tokenCount":42}]}}}`
-	if err := os.WriteFile(cachePath, []byte(legacy), 0600); err != nil {
-		t.Fatalf("seed legacy cache: %v", err)
-	}
+	cachePath := seedCacheFile(t, configPath, `{"version":1,"servers":{"srv":{"tools":[{"name":"tool","tokenCount":42}]}}}`)
 
 	tc, err := NewToolCache(configPath)
 	if err != nil {
@@ -329,10 +337,9 @@ func TestToolCache_DiscardsVersion1AndRegeneratesAtVersion2(t *testing.T) {
 func TestToolCache_CorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.json")
-	cachePath, _ := ToolCachePath(configPath)
 
 	// Write corrupt JSON
-	_ = os.WriteFile(cachePath, []byte("{corrupt"), 0600)
+	seedCacheFile(t, configPath, "{corrupt")
 
 	tc, err := NewToolCache(configPath)
 	if err != nil {
@@ -352,8 +359,11 @@ func TestToolCachePath_Default(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ToolCachePath: %v", err)
 	}
-	home, _ := os.UserHomeDir()
-	expected := filepath.Join(home, ".config", "mcpmu", "toolcache.json")
+	dir, err := StateDir("~/.config/mcpmu/config.json")
+	if err != nil {
+		t.Fatalf("StateDir: %v", err)
+	}
+	expected := filepath.Join(dir, "toolcache.json")
 	if path != expected {
 		t.Errorf("expected %q, got %q", expected, path)
 	}
@@ -374,7 +384,7 @@ func TestToolCache_SymlinkedConfigSharesDiscovery(t *testing.T) {
 	if err := os.Symlink(realConfig, linkConfig); err != nil {
 		t.Fatal(err)
 	}
-	// The daemon writes beside the real config. A manager may use any of
+	// The daemon uses the resolved config path. A manager may use any of
 	// these spellings and must see both existing and subsequent discovery.
 	writer, err := NewToolCache(realConfig)
 	if err != nil {
@@ -402,28 +412,6 @@ func TestToolCache_SymlinkedConfigSharesDiscovery(t *testing.T) {
 				t.Fatalf("missing new discovery: %v, %v", tools, ok)
 			}
 		})
-	}
-}
-
-func TestToolCachePath_CustomConfig(t *testing.T) {
-	path, err := ToolCachePath("/custom/path/config.json")
-	if err != nil {
-		t.Fatalf("ToolCachePath: %v", err)
-	}
-	if path != "/custom/path/toolcache.json" {
-		t.Errorf("expected /custom/path/toolcache.json, got %q", path)
-	}
-}
-
-func TestToolCachePath_TildeExpansion(t *testing.T) {
-	path, err := ToolCachePath("~/foo/config.json")
-	if err != nil {
-		t.Fatalf("ToolCachePath: %v", err)
-	}
-	home, _ := os.UserHomeDir()
-	expected := filepath.Join(home, "foo", "toolcache.json")
-	if path != expected {
-		t.Errorf("expected %q, got %q", expected, path)
 	}
 }
 

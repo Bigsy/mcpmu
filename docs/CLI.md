@@ -337,8 +337,8 @@ that namespace compress without needing `--compress`, and an explicit
 
 ### Namespace preview
 
-Preview uses the selected config and its `toolcache.json`. It makes no upstream
-requests or writes. Server states are `cached`, `uncached`, `missing` and
+Preview uses the selected config and its cached tools. It makes no upstream
+requests and never changes the config. Server states are `cached`, `uncached`, `missing` and
 `disabled`. A missing or unreadable cache yields a partial result for enabled
 servers. A cached empty list is a known result. Cached tools can be stale.
 The text view shows discovery time and age. JSON includes `discoveredAt` on
@@ -488,6 +488,25 @@ See [Inspect permissions](permissions.md#inspect-permissions).
 ## Configuration
 
 Default config path: `~/.config/mcpmu/config.json`
+
+### Runtime files
+
+Metrics, the tool cache and records of running servers live outside the config
+directory, so a config in a dotfiles repo or synced folder stays quiet:
+
+```text
+~/.local/state/mcpmu/<id>/metrics.json
+~/.local/state/mcpmu/<id>/toolcache.json
+~/.local/state/mcpmu/<id>/pids-owner-*.json
+```
+
+`<id>` is derived from the resolved config path, so each config has its own
+directory. `XDG_STATE_HOME` replaces `~/.local/state` when set; set it for every
+program that starts mcpmu, or they will use different directories.
+
+Versions that kept these files beside the config are upgraded on first run:
+`metrics.json` and `toolcache.json` are copied across. The originals are left
+alone and can be deleted once every machine sharing the folder is upgraded.
 
 ### Stdio server
 ```json

@@ -56,7 +56,6 @@ func runServeWithMetrics(t *testing.T, cfg *config.Config, namespace, script str
 		},
 		Config:        cfg,
 		ConfigPath:    configPath,
-		PIDTrackerDir: dir,
 		Stdin:         strings.NewReader(script),
 		Stdout:        &stdout,
 		ServerName:    "mcpmu-test",
@@ -71,7 +70,10 @@ func runServeWithMetrics(t *testing.T, cfg *config.Config, namespace, script str
 	defer cancel()
 	_ = srv.Run(ctx)
 
-	metricsPath := filepath.Join(dir, "metrics.json")
+	metricsPath, err := metrics.MetricsPath(configPath)
+	if err != nil {
+		t.Fatalf("metrics path: %v", err)
+	}
 	store, err := metrics.Load(metricsPath)
 	if err != nil {
 		t.Fatalf("load metrics: %v", err)

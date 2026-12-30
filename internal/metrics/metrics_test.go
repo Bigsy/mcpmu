@@ -11,66 +11,23 @@ import (
 	"time"
 )
 
-func TestMetricsPath(t *testing.T) {
-	t.Parallel()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("home dir: %v", err)
-	}
-
-	// Nonexistent paths cannot be symlink-resolved, so they pass through as
-	// given.
-	tests := []struct {
-		configPath string
-		want       string
-	}{
-		{"/nonexistent/custom/config.json", "/nonexistent/custom/metrics.json"},
-		{"~/nonexistent-somewhere/config.json", filepath.Join(home, "nonexistent-somewhere", "metrics.json")},
-	}
-	for _, tt := range tests {
-		got, err := MetricsPath(tt.configPath)
-		if err != nil {
-			t.Errorf("MetricsPath(%q): %v", tt.configPath, err)
-			continue
-		}
-		if got != tt.want {
-			t.Errorf("MetricsPath(%q) = %q, want %q", tt.configPath, got, tt.want)
-		}
-	}
-
-	// The default path resolves symlinks when the default config exists (it
-	// may be a symlink into a dotfiles repo), so only assert its shape here.
-	got, err := MetricsPath("")
-	if err != nil {
-		t.Fatalf("MetricsPath(\"\"): %v", err)
-	}
-	if filepath.Base(got) != "metrics.json" || !filepath.IsAbs(got) {
-		t.Errorf("MetricsPath(\"\") = %q, want an absolute path ending in metrics.json", got)
-	}
-}
-
 func TestMetricsPath_ResolvesSymlinkedConfig(t *testing.T) {
 	t.Parallel()
-	realDir := t.TempDir()
-	linkDir := t.TempDir()
-
-	realCfg := filepath.Join(realDir, "config.json")
+	realCfg := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(realCfg, []byte("{}"), 0600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
-	linkCfg := filepath.Join(linkDir, "config.json")
+	linkCfg := filepath.Join(t.TempDir(), "config.json")
 	if err := os.Symlink(realCfg, linkCfg); err != nil {
 		t.Skipf("symlinks not supported here: %v", err)
 	}
-
-	// The temp dirs may themselves sit behind symlinks (macOS /var →
-	// /private/var), so resolve the expected side the same way.
-	resolvedReal, err := filepath.EvalSymlinks(realCfg)
+	want, err := MetricsPath(realCfg)
 	if err != nil {
-		t.Fatalf("resolve real config: %v", err)
+		t.Fatalf("MetricsPath: %v", err)
 	}
-	want := filepath.Join(filepath.Dir(resolvedReal), "metrics.json")
-
+	if filepath.Dir(want) == filepath.Dir(realCfg) {
+		t.Errorf("metrics %q live beside the config", want)
+	}
 	got, err := MetricsPath(linkCfg)
 	if err != nil {
 		t.Fatalf("MetricsPath: %v", err)

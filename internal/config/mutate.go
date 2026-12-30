@@ -48,7 +48,7 @@ func toolSetChanged(old, updated ServerConfig) bool {
 // each save, and the second save silently discards the first's change.
 //
 // ToolCache maintenance implied by fn (see toolCacheOp) is applied to the
-// cache co-located with the config. Callers that already hold an open
+// cache belonging to the config. Callers that already hold an open
 // ToolCache must use MutateWithCache so their instance stays current.
 func Mutate(path string, fn func(*Config) error) (*Config, error) {
 	return MutateWithCache(path, nil, fn)

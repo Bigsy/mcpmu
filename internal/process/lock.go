@@ -121,8 +121,7 @@ func (l *ManagerLock) readFile() (ManagerLockInfo, error) {
 }
 
 // lockDir returns the directory where the lock file should live,
-// co-located with the active config file. Follows the same pattern
-// as ToolCachePath.
+// co-located with the active config file.
 func lockDir(configPath string) (string, error) {
 	if configPath != "" {
 		expanded := configPath

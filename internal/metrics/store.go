@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bigsy/mcpmu/internal/config"
 	"github.com/Bigsy/mcpmu/internal/process"
 )
 
@@ -25,32 +26,13 @@ const (
 	lockTimeout = 5 * time.Second
 )
 
-// MetricsPath returns the metrics file path co-located with the active config.
-// Follows the same resolution as config.ToolCachePath (custom config path →
-// same directory; default → ~/.config/mcpmu/), plus symlink resolution: the
-// daemon canonicalizes its config path while web and TUI use the path as
-// given, so a symlinked config (e.g. ~/.config/mcpmu/config.json →
-// ~/dotfiles/mcpmu/config.json) would otherwise split writers and readers
-// across two metrics.json locations.
+// MetricsPath returns the metrics file path in the config's StateDir. The
+// daemon canonicalizes its config path while web and TUI use the path as given;
+// StateDir maps both to one directory, so writers and readers agree even when
+// the config is a symlink (e.g. ~/.config/mcpmu/config.json to
+// ~/dotfiles/mcpmu/config.json).
 func MetricsPath(configPath string) (string, error) {
-	path := configPath
-	if path == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("get home dir: %w", err)
-		}
-		path = filepath.Join(home, ".config", "mcpmu", "config.json")
-	} else if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("get home dir: %w", err)
-		}
-		path = filepath.Join(home, path[2:])
-	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-	}
-	return filepath.Join(filepath.Dir(path), "metrics.json"), nil
+	return config.StateFile(configPath, "metrics.json")
 }
 
 // Store is the in-memory form of metrics.json.

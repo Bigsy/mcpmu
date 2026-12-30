@@ -543,6 +543,26 @@ reused leaders are never signalled, and an unverifiable leaderless group is
 retained with a warning for manual cleanup. A newly spawned stdio process is
 stopped and its start fails if its identity cannot be persisted atomically.
 
+### Runtime files
+
+`config.StateDir` gives each config one machine-local directory,
+`$XDG_STATE_HOME/mcpmu/<key>/` (default `~/.local/state/mcpmu/<key>/`), holding
+`metrics.json`, `toolcache.json` and the PID registries. `<key>` hashes the
+canonical config path and also names the daemon's socket and pidfile, so every
+spelling of a config path reaches the same files.
+
+These files must not sit beside the config. Configs are often kept in synced
+folders, where each metrics flush becomes sync traffic on every machine. PID
+registries fail worse: another machine finds no such owner process, treats the
+registry as abandoned and deletes it, and a later crash here leaks upstreams.
+
+`config.StateFile` copies a `metrics.json` or `toolcache.json` left beside the
+config by an older version, under the file's own lock, only when the state
+directory has none. It copies instead of moving because deleting from a synced folder
+would delete the history of machines that have not upgraded. Old PID registries
+are not read. `config.json.lock`, `config.json.backups/` and `manager.lock`
+remain beside the config.
+
 ### Config Compatibility (mcpServers-style)
 
 The mcpmu config is designed so server entries remain compatible with the common `mcpServers` object shape used by MCP clients. In practice that means the server config uses the familiar field names:
@@ -994,7 +1014,7 @@ Every tool call routed through serve mode is counted into daily usage buckets an
 
 **Multi-writer story**: a daemon and one or more embedded serves can run concurrently against the same config. Each flush is a read-merge-write of `metrics.json` under an exclusive file lock (`metrics.json.lock`, via `process.LockFileBlocking` on the same flock/LockFileEx primitive as `manager.lock`; the lock file is never deleted, for the same inode-race reason). Because each writer contributes only its own delta since its last flush, no writer clobbers another's counts; a crash costs at most one flush interval of data. Writes land in a temp file, fsync, then atomic rename — so readers (the web process) never need the lock. On flush failure the delta is merged back and retried on the next tick.
 
-**Storage**: `metrics.json` sits next to the active config file, exactly like `toolcache.json` (custom config path → same directory; default → `~/.config/mcpmu/`). Rows are a flat array keyed by `(date, namespace, server, tool)` — daily buckets, local-time dates — holding call counts, per-outcome tallies, duration sum/max, and a fixed-boundary latency histogram (p50/p95 are estimated by interpolating the histogram on the read side). A denied call counts toward `calls` and the outcome tally but stays out of the latency aggregates — it never reached an upstream, and folding its zero duration in would drag p50/p95 toward zero for a mostly-refused tool. The read side therefore reports latency over `TimedCalls` (calls minus denials) and renders an em dash when that is zero. A rolling `recent` feed keeps the last 200 calls. An unparseable file is renamed to `metrics.json.corrupt` and collection restarts fresh — a metrics file never takes serve down.
+**Storage**: `metrics.json` sits in the config's state directory with `toolcache.json` (see [Runtime files](#runtime-files)). Rows are a flat array keyed by `(date, namespace, server, tool)` — daily buckets, local-time dates — holding call counts, per-outcome tallies, duration sum/max, and a fixed-boundary latency histogram (p50/p95 are estimated by interpolating the histogram on the read side). A denied call counts toward `calls` and the outcome tally but stays out of the latency aggregates — it never reached an upstream, and folding its zero duration in would drag p50/p95 toward zero for a mostly-refused tool. The read side therefore reports latency over `TimedCalls` (calls minus denials) and renders an em dash when that is zero. A rolling `recent` feed keeps the last 200 calls. An unparseable file is renamed to `metrics.json.corrupt` and collection restarts fresh — a metrics file never takes serve down.
 
 **Retention**: rows older than `metrics.retentionDays` (default 60) are pruned by each flush that writes; a flush with an empty delta returns without touching the file, so an idle process leaves the sidecar alone. Config: `metrics.enabled` (default true) and `metrics.retentionDays` under a `metrics` block; hot-reload flips the recorder on/off live.
 

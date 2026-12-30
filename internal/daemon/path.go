@@ -1,14 +1,12 @@
 package daemon
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
+
+	"github.com/Bigsy/mcpmu/internal/config"
 )
 
 const maxUnixSocketPath = 103
@@ -26,54 +24,7 @@ type Paths struct {
 // CanonicalConfigPath resolves all existing symlink components while keeping
 // a not-yet-created config path usable.
 func CanonicalConfigPath(path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("config path is required")
-	}
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("get home directory: %w", err)
-		}
-		if path == "~" {
-			path = home
-		} else {
-			path = filepath.Join(home, path[2:])
-		}
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("make config path absolute: %w", err)
-	}
-	abs = filepath.Clean(abs)
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved, nil
-	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("resolve config path: %w", err)
-	}
-
-	ancestor := abs
-	var suffix []string
-	for {
-		if _, err := os.Stat(ancestor); err == nil {
-			break
-		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("inspect config path ancestor %q: %w", ancestor, err)
-		}
-		parent := filepath.Dir(ancestor)
-		if parent == ancestor {
-			return "", fmt.Errorf("no existing ancestor for config path %q", abs)
-		}
-		suffix = append(suffix, filepath.Base(ancestor))
-		ancestor = parent
-	}
-	resolved, err := filepath.EvalSymlinks(ancestor)
-	if err != nil {
-		return "", fmt.Errorf("resolve config path ancestor %q: %w", ancestor, err)
-	}
-	for _, s := range slices.Backward(suffix) {
-		resolved = filepath.Join(resolved, s)
-	}
-	return filepath.Clean(resolved), nil
+	return config.CanonicalPath(path)
 }
 
 // RuntimePaths derives short rendezvous names from the canonical config path.
@@ -106,8 +57,7 @@ func ExistingRuntimePaths(canonicalConfigPath string) (Paths, error) {
 		}
 		dir = filepath.Join(home, ".local", "state", "mcpmu")
 	}
-	sum := sha256.Sum256([]byte(canonicalConfigPath))
-	name := hex.EncodeToString(sum[:4])
+	name := config.StateKey(canonicalConfigPath)
 	paths := Paths{
 		RuntimeDir: dir,
 		Socket:     filepath.Join(dir, name+".sock"),

@@ -68,17 +68,23 @@ func startManager(owner string, debug bool) (*managerRuntime, error) {
 	rt.bus = events.NewBus()
 	rt.bus.Subscribe(logEvent)
 
-	// Tool cache is co-located with the active config; a failure to create
-	// it degrades to no caching rather than aborting startup.
+	// A failure to create the tool cache degrades to no caching rather than
+	// aborting startup.
 	rt.toolCache, err = config.NewToolCache(rt.configPath)
 	if err != nil {
 		log.Printf("Warning: failed to create tool cache: %v", err)
 	}
 
+	stateDir, err := config.StateDir(rt.configPath)
+	if err != nil {
+		rt.Close()
+		return nil, fmt.Errorf("failed to resolve state directory: %w", err)
+	}
 	// PIDFilePrefix labels this owner's registry of spawned children.
 	rt.supervisor = process.NewSupervisorWithOptions(rt.bus, process.SupervisorOptions{
 		CredentialStoreMode:     rt.cfg.MCPOAuthCredentialStore,
 		GlobalOAuthCallbackPort: rt.cfg.MCPOAuthCallbackPort,
+		PIDTrackerDir:           stateDir,
 		PIDFilePrefix:           owner,
 	})
 	rt.supervisor.SetToolCache(rt.toolCache)

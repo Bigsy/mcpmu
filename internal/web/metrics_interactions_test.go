@@ -21,12 +21,11 @@ func newSeededMetricsServer(t *testing.T, seed func(rec *metrics.Recorder, now t
 	cfg := config.NewConfig()
 	_ = cfg.AddServer("browser", config.ServerConfig{Command: "echo"})
 	_ = cfg.AddServer("agent", config.ServerConfig{Command: "echo"})
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "config.json")
+	configPath := filepath.Join(t.TempDir(), "config.json")
 	if err := config.SaveTo(cfg, configPath); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
-	rec := metrics.NewRecorder(filepath.Join(dir, "metrics.json"), 60)
+	rec := metrics.NewRecorder(metricsPathFor(t, configPath), 60)
 	seed(rec, time.Now())
 	if err := rec.Close(); err != nil {
 		t.Fatalf("seed metrics: %v", err)

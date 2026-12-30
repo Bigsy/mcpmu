@@ -156,7 +156,7 @@ namespace. If you need only a few tools from a large server, allowlist those
 tools in your everyday profile.
 
 **What stays on disk.** Metrics are on by default and flush to `metrics.json`
-beside the config about every 30 seconds. Successful calls never store inputs
+in `~/.local/state/mcpmu/` about every 30 seconds. Successful calls never store inputs
 or responses. Click an error count to inspect failed responses, including
 diagnostic text that may contain sensitive data. Error history lasts 60 days,
 independent of counter retention. Disable collection with `"metrics": {"enabled": false}`
